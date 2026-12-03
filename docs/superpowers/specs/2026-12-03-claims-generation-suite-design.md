@@ -1,7 +1,14 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review · 2026-12-03
-**Reference studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (commit at HEAD, shallow clone)
+**Status:** draft for review, revision 2 · 2026-12-03
+**Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
+`Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
+`llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`
+(mailroom-dataset v9.3)
+
+Revision 2 replaces the assumed schema, label format and scorer of revision 1 with the ones
+the mailroom already uses, and reorders the build around the gaps measured in the current
+corpus (section 3).
 
 Items marked **[my call]** are decisions made in this draft that nobody has confirmed yet.
 Section 14 lists the questions whose answers would change what gets built.
@@ -14,8 +21,8 @@ Build a generation suite that produces synthetic insurance claim **documents** (
 claim records) that:
 
 1. are modelled on real, commonly used claim forms and their supporting paperwork;
-2. carry a complete, exact ground truth for a small core entity-extraction schema, so every
-   page can be labeled, scored and fed to the mailroom pipeline with no human annotation;
+2. carry a complete, exact ground truth for the mailroom's existing claim extraction schema,
+   so every document can be labeled, scored and fed to the mailroom pipeline with no human annotation;
 3. vary in a controlled, measurable way across claim type, form type, claim validity,
    business outcome, content and capture quality;
 4. stay a *manageable* extraction task: short documents, a bounded set of entities, mostly
@@ -32,6 +39,7 @@ examples on demand.
   OCR or heuristics.
 - The core schema is the first thing built; every template, scenario and noise option is
   added only once it can emit labels against that schema.
+- Output loads directly into the mailroom sandbox and is scored by the mailroom's own scorer.
 - Coverage is requested declaratively ("500 auto collision claims, 20% invalid, quality
   tiers 2–4") and reported back as a coverage matrix.
 - Each kind of variance is an independent, recorded dial, so a pipeline failure can be
@@ -39,8 +47,8 @@ examples on demand.
 
 ### Non-goals
 
-- No extraction model, OCR engine or mailroom pipeline in this repository; it produces their
-  inputs and scores their outputs.
+- No extraction model, mailroom pipeline or scorer in this repository; it produces their
+  inputs in their format and leaves scoring to `llm-dojo-scoring`.
 - No actuarially correct pricing or reserving. Money rules need to be internally consistent
   and plausible, not calibrated to a real book.
 - No long-form policy contracts. A one-page declarations page is in scope as a supporting
@@ -94,7 +102,72 @@ market setting (INR, Indian cities and names).
 
 ---
 
-## 3. Approaches considered
+## 3. What the mailroom already defines
+
+Read from the two mailroom repositories. These are fixed points; the suite conforms to them.
+
+**The pipeline reads text.** A document is a row with `filename`, `doc_text`, `prompt`,
+`metadata`. The claims specialist extracts from `doc_text` and can optionally be given page
+images as well. So the primary product of this suite is text; page images are a second
+modality layered on the same claim, not the starting point.
+
+**The extraction contract is `InsuranceClaimExtraction`** (17 fields, typed by the scorer):
+
+| Field | Scorer type | How it is scored |
+|---|---|---|
+| `claim_number`, `policy_number` | id | uppercase, strip punctuation, exact |
+| `insurer`, `insured_party`, `adjuster` | name | containment, then fuzzy |
+| `claim_type` | label | exact; `auto, property, liability, health, life, workers_comp, other` |
+| `date_of_loss`, `date_filed` | date | parsed; year must be verifiable |
+| `claimed_amount` | money | numeric, one-cent tolerance |
+| `damages_description`, `subject_matter` | free text | token F1 |
+| `coverage_determination` | label | exact; `approved, denied, partial, pending` |
+| `denial_reasons`, `claim_checklist` | list of free text | per-element |
+| `supporting_documents`, `keywords` | list | per-element |
+| `intent` | label | exact; `claim_filing, coverage_determination, loss_report, claim_data_record, other` |
+
+`claim_checklist` has ten fixed categories: Coverage Determination, Policy Limits,
+Exclusions Cited, Deductible, Reservation Of Rights, Timely Notice, Proof Of Loss,
+Subrogation, Independent Medical Exam, Amount Consistency.
+
+**Label rules the generator must obey**
+
+- *Verbatim contract:* every scalar ground-truth value appears verbatim in `doc_text`
+  (asserted at render time in the existing claims renderer).
+- *Empty-field contract:* an unstated scalar is `null`, an unstated list is `[]`, and
+  correct emptiness earns full credit.
+- *Presence codes:* every labeled field carries one of `populated`,
+  `schema_documented_absence`, `pending_annotation`, `not_applicable` in `gt_presence`; a
+  field missing from it is unscored.
+- *Consistency:* `approved` implies empty `denial_reasons`; `denied`/`partial` imply
+  non-empty.
+- *Row format:* the `ground_truth` config (35 columns): `expected`, `expected_subclass`,
+  `gt_fields` (JSON), identity hashes, the evaluation contract (`expected_specialist`,
+  `expected_stage`, `review_expected`, `review_reason`, `retry_expected`, …), annotation
+  provenance, and matter grouping (`matter_id`, `group_id`, `group_role`,
+  `related_document_ids`). Split is `md5(filename) % 10 == 0 → test`.
+- *Subclasses* for `insurance_claim` are a closed list: `auto, carrier, inpatient,
+  outpatient, pde, property`.
+
+**What the current 1,100 claim rows cover — and do not** (v9.3 status data)
+
+| Axis | Present | Missing or thin |
+|---|---|---|
+| Line of business | health 600, auto 300, property 200 | liability 0, life 0, workers' comp 0, other 0 |
+| Determination | approved 660, pending 404, denied 36 | partial 0; denials only on auto |
+| `denial_reasons` populated | 36 rows | everything else |
+| `adjuster` populated | 150 rows (auto only) | all health and property |
+| Intent | claim_data_record 600, claim_filing 350, coverage_determination 150 | loss_report 0, other 0 |
+| Document form | Medicare-style EOB text rows (600), property FNOL (200), short auto narratives (150, ~650 characters) plus 150 other auto | adjuster reports, estimates, denial and reservation-of-rights letters, demand packages, proof of loss, any real form layout |
+| Length | every claim row in the ≤4k-token band | — |
+| Grouping | none on claim rows | multi-document claim files |
+| Surface realism | placeholder names such as `SynthGivenA21`; health rows have one fixed layout | varied carriers, layouts, fill styles, noise |
+
+That table is the coverage map this suite exists to fill.
+
+---
+
+## 3a. Approaches considered
 
 **A. Extend the reference's shape: records first, documents as a late add-on.**
 Generate the CSV world, then bolt on a renderer. Cheap start, but labels end up as a join
@@ -149,79 +222,60 @@ so any stage can be rerun alone and stages can be developed independently.
 | 1 World model | config → claim worlds (JSON) | Internally consistent by construction |
 | 2 Scenario & validity | world → world + defects + derived outcome | Outcome is computed by rules, never sampled |
 | 3 Packet planner | world → list of documents with template choice | Required/optional/missing documents follow line-of-business rules |
-| 4 Render | document plan → clean PDF + label record with boxes | Label is written by the same code that places the text |
-| 5 Fill noise | clean → "as filled" | Changes what is on the page; label records both canonical and as-printed value |
-| 6 Capture noise | as-filled → scanned/faxed/photographed image | Geometric changes are applied to boxes too; each field gets a legibility flag |
-| 7 Export | label records → pipeline formats | One canonical format, several derived ones |
-| 8 Score & QA | predictions + labels → metrics; dataset → coverage report | Same code scores the mailroom pipeline and audits the generator |
+| 4 Render | document plan → clean text (and, later, clean PDF with boxes) + label record | Label is written by the same code that places the text; verbatim contract asserted here |
+| 5 Fill noise | clean → "as filled" | Changes what the document says; label follows the as-printed value |
+| 6 Capture noise | as-filled → degraded text, or scanned image → OCR text | Verbatim contract re-checked; a field that no longer survives is re-coded, never left wrong |
+| 7 Export | label records → mailroom-dataset rows | Validated against `InsuranceClaimExtraction` and the scorer's registry |
+| 8 Score & QA | dataset → coverage report; pipeline runs → `llm-dojo-scoring` | The mailroom's own scorer is the scorer; this repo only audits the generator |
 
-**Stack [my call]:** Python 3.12; pydantic v2 models as the single schema source (exported
-as JSON Schema); HTML/CSS templates rendered to PDF with headless Chromium, which gives
-exact text boxes from the DOM; fillable-PDF path via `pypdf` for real blank forms;
-OpenCV + Augraphy for capture noise; Typer CLI; pytest + Hypothesis. No web app, no database.
+**Stack [my call]:** Python 3.12 (matches both mailroom repositories); pydantic v2; one
+template definition per form that renders to both plain text and HTML, so the text and
+image modalities share a layout and a label; HTML → PDF with headless Chromium for the
+image modality; `pypdf` for filling real blank forms; OpenCV + Augraphy for image
+degradation; Typer CLI; pytest + Hypothesis. `llm-dojo-scoring` is a pinned dependency
+for schema validation and scoring, not reimplemented.
 
 ---
 
-## 5. The core extraction schema (built first)
+## 5. The extraction schema (built first)
 
-Three tiers. Tier 1 is what makes a claim a claim and must be present in the label of every
-claim-initiating document; it is deliberately small.
+Two layers. The first is the mailroom's, unchanged. The second is ours and never leaks
+into scored labels unless the mailroom registers the field.
 
-**Tier 1 — universal core (about 25 fields)**
+**Layer A — scored core: `InsuranceClaimExtraction`, exactly as in section 3.**
+This is the bare-bones schema every generated document is labeled against from day one.
+The exporter imports the pydantic model and the scorer's field registry and fails the build
+on any drift, so a schema change upstream is caught here rather than in a scored run.
 
-| Group | Fields |
-|---|---|
-| Document | `doc_type`, `form_id` (e.g. template family + edition), `page_count` |
-| Claim | `claim_number`, `policy_number`, `line_of_business`, `claim_type` (peril / cause) |
-| Dates | `date_of_loss`, `date_reported`, `date_signed`, `policy_effective`, `policy_expiration` |
-| Insured | `insured_name`, `insured_address`, `insured_phone`, `insured_dob_or_tax_id` |
-| Claimant | `claimant_name`, `claimant_relationship`, `claimant_contact` |
-| Carrier / agency | `carrier_name`, `agency_name`, `adjuster_name` |
-| Loss | `loss_location`, `loss_description` |
-| Money | `amount_claimed`, `currency` |
-| Attestation | `signature_present`, `fraud_warning_acknowledged` |
+How each field's truth is produced:
 
-**Tier 2 — line-of-business extensions** (each a small fixed set)
+| Field group | Source of truth | Rule |
+|---|---|---|
+| ids, names | the world model | value is the exact string printed in the document |
+| dates | the world model | ISO date in the label; the printed form is recorded alongside (question 3) |
+| `claimed_amount` | sum of line items, or the stated demand | numeric; the document prints it at least once |
+| `claim_type`, `coverage_determination`, `intent` | derived by rules | always from the closed vocabularies |
+| `denial_reasons` | the rule trace | one entry per failed check, phrased as printed in the letter |
+| `claim_checklist` | the rule trace + what the document states | only categories the document actually evidences |
+| `damages_description`, `subject_matter`, `keywords` | template text | the generated text is the label |
+| `supporting_documents` | the packet plan | documents the text refers to |
+| absent fields | — | `null` / `[]` with presence `schema_documented_absence` |
 
-- Auto: VIN, year/make/model, plate, driver name and licence, other-party vehicle and
-  insurer, police report number, injuries yes/no.
-- Property: property address, cause of loss, mortgagee, damaged-items table, date premises
-  secured, authority contacted.
-- Health / dental: patient, subscriber and member ID, group number, provider name and NPI,
-  diagnosis codes, service lines (date, procedure code, modifier, units, charge), total
-  charge, amount paid, facility type.
-- Workers' compensation: employer, employee, job title, injury date and time, body part,
-  nature of injury, wage, last day worked, return-to-work date.
-- Life / disability: decedent or claimant, date and cause of death or disability onset,
-  beneficiary, attending physician, payment election.
-- Liability: occurrence description, injured party, witness, property damaged.
+**Layer B — extended truth (sidecar, unscored).** Everything else the world knows, kept
+per document for analysis, future schema growth and the image modality:
 
-**Tier 3 — line items and free text:** repeating rows (estimate lines, service lines,
-inventory of loss) and narrative fields.
+- line-specific entities: VIN, vehicle, driver, police report number (auto); property
+  address, cause of loss, mortgagee, contents inventory (property); patient, member ID,
+  provider NPI, diagnosis and service lines (health); employer, body part, wage, return to
+  work (workers' comp); decedent, beneficiary, cause of death (life); injured party,
+  witness (liability);
+- per field: canonical value, as-printed value, character span in `doc_text`, fill mode,
+  defects applied, and for images the page and box;
+- per claim: validity, reason codes, derived outcome, approved amount, fraud indicators,
+  cross-document conflicts.
 
-**Every labeled field instance records**
-
-```json
-{
-  "field": "date_of_loss",
-  "canonical": "2026-03-14",
-  "as_printed": "3/14/26",
-  "page": 1, "bbox": [412, 233, 498, 251],
-  "fill_mode": "handwritten",
-  "legibility": "degraded",
-  "defects": ["ambiguous_date_format"],
-  "source_entity": "loss.date"
-}
-```
-
-`canonical` is what a perfect extractor should normalise to; `as_printed` is what is
-literally on the page; `legibility` (`clear` / `degraded` / `unreadable` / `absent`) says
-whether a model can fairly be expected to recover it. Scoring uses all three, so a model is
-not punished for failing to read a field that was faxed into a black bar.
-
-**Claim-level labels** (attached to the packet, not a page): `validity`, `validity_reasons[]`
-(reason codes), `outcome`, `approved_amount`, `routing_queue`, `priority`, `fraud_score`,
-`missing_documents[]`, `cross_document_conflicts[]`.
+A Layer B field graduates to Layer A only when the mailroom adds it to its registry; the
+plan does not assume that happens.
 
 ---
 
@@ -268,19 +322,25 @@ from memorising a single layout.
 ## 7. Coverage map
 
 A dataset is specified as a distribution over these axes; the generator reports the
-achieved matrix and fails the run if a requested cell is empty.
+achieved matrix and fails the run if a requested cell is empty. The first datasets target
+the empty cells of section 3 rather than adding more of what exists: liability, workers'
+comp and life claims; denied and partial determinations with stated reasons; adjuster
+reports (`loss_report`); documents that evidence each `claim_checklist` category; and
+multi-document claim files.
 
 | Axis | Values (initial) |
 |---|---|
-| Line of business | auto, property (home/commercial), general liability, workers' comp, health professional, health institutional, dental, life, disability, travel |
+| `claim_type` (scored) | auto, property, liability, health, life, workers_comp, other — with finer lines (dental, disability, travel, commercial property) recorded in Layer B |
 | Claim type / peril | per line: e.g. collision, theft, glass, hail, fire, water, wind, burglary, slip-and-fall, strain injury, inpatient, outpatient, death, short-term disability … |
 | Document type | section 6 |
 | Template variant | family × edition × carrier skin × mode |
 | Validity | valid; invalid for a labeled reason; indeterminate (needs information) |
-| Outcome | pay in full, partial pay, deny, refer to special investigation, request documents, duplicate-close, reopen |
+| `coverage_determination` (scored) | approved, denied, partial, pending — with the finer outcome (refer to investigation, request documents, duplicate-close, reopen) in Layer B |
+| `intent` (scored) | claim_filing, coverage_determination, loss_report, other (`claim_data_record` stays with the CMS rows) |
+| Checklist evidence | which of the ten `claim_checklist` categories the document states |
 | Fill mode | typed, printed-from-system, handwritten, mixed |
-| Quality tier | Q1–Q5 (section 9) |
-| Packet shape | single form; form + attachments; multi-claim batch; mixed with unrelated mail |
+| Quality tier | T0–T4 for text, Q1–Q5 for images (section 9) |
+| Claim file shape | single document; claim file of related documents sharing a `matter_id`; stream mixed with unrelated mail |
 | Channel | post scan, fax, email attachment, phone photo, portal PDF |
 
 **Validity reason codes** start from the reference's R01–R10 (outside policy period,
@@ -298,6 +358,9 @@ fraud referral) and add the defects that mail actually arrives with:
 
 Every defect is a registered event with an ID, the fields it touched, and the outcome the
 rules derive from it — the reference's `ground_truth.csv` idea, applied per document.
+Defects that should stop automatic processing also set the row's evaluation contract
+(`review_expected`, `review_reason`, `expected_stage`), so the pipeline's review routing is
+tested as well as its extraction.
 
 ---
 
@@ -330,9 +393,26 @@ Layers 1–2 change what is on the page; layers 3–4 change how it is seen.
 | 1 Content | Typos, abbreviations, nicknames, transposed digits, mixed date formats, value in the wrong box, crossed-out and corrected entries, blank optional fields, irrelevant marginal notes | `as_printed` differs from `canonical`; defect recorded |
 | 2 Fill | Handwriting fonts with per-writer variation, pen colour, text overflowing or misaligned to boxes, typewriter drift, checkbox marks (X, tick, scribble), stamps ("RECEIVED" + date), sticky notes, signatures | Boxes come from actual placed glyphs |
 | 3 Capture | Skew, rotation, resolution, JPEG and fax compression, bilevel thresholding, speckle, streaks, fold and staple marks, hole punches, shadows, perspective from a phone photo, partial crop, bleed-through | Boxes transformed with the image; `legibility` computed |
-| 4 Packet | Pages out of order, upside-down, duplicated or missing; blank separator pages; unrelated documents mixed in; fax header lines; several claims in one envelope | Page-level labels: order, orientation, document boundaries |
+| 4 Claim file | Related documents that agree or deliberately conflict; duplicates; an attachment from another claim; unrelated mail interleaved | `matter_id`, `group_role`, `related_document_ids`; conflicts registered as defects |
 
-**Quality tiers** bundle layer 3 into named presets so results are comparable:
+**Text is the first-class capture target**, because the pipeline reads `doc_text`. Text
+tiers are built before any image work:
+
+| Tier | `doc_text` looks like |
+|---|---|
+| T0 | Clean render, as from a born-digital PDF |
+| T1 | PDF text extraction: odd line breaks, repeated headers and footers, page markers |
+| T2 | Form flattening: label and value separated, columns interleaved, checkbox glyphs, table rows wrapped |
+| T3 | OCR-like: character confusions (0/O, 1/l, 5/S), dropped or merged spaces, broken hyphenation |
+| T4 | Heavy: fax header lines, missing lines, garbled fields |
+
+After any text or image degradation the verbatim contract is re-checked field by field. A
+value that still appears verbatim stays `populated`. A value that no longer does is handled
+by an explicit, recorded policy — never silently left as a wrong label (question 3 decides
+the default: keep the clean value and tag the row as noisy, or drop the field from scoring).
+
+For the image modality, **quality tiers** bundle layer 3 into named presets, and the text
+shipped with an image is produced by actually running OCR on it:
 
 | Tier | Looks like |
 |---|---|
@@ -344,7 +424,7 @@ Layers 1–2 change what is on the page; layers 3–4 change how it is seen.
 
 **Realism guards**
 
-- Default mix is weighted to Q2–Q4; Q5 is a minority.
+- Default mix is weighted to the middle tiers (T1–T2, Q2–Q4); the worst tier is a minority.
 - Noise parameters are sampled per document from distributions, with correlation (a faxed
   document is also bilevel, low-resolution and has a header line), rather than applied
   uniformly.
@@ -357,42 +437,42 @@ Layers 1–2 change what is on the page; layers 3–4 change how it is seen.
 
 ## 10. Outputs for the mailroom pipeline
 
-Per dataset:
+The export is the mailroom-dataset row format, so a generated set can be loaded by the
+sandbox and scored by `llm-dojo-scoring` with no adapter on their side.
 
 ```
 dataset/
-  manifest.json            config, seed, generator version, coverage matrix
-  claims.jsonl             one claim world + claim-level labels per line
-  packets/<packet_id>/
-    packet.pdf | pages/*.png | message.eml
-    packet.json            page order, document boundaries, doc types
-    docs/<doc_id>.json     field labels (section 5)
-  defects.jsonl            registry of every injected defect
-  exports/                 derived formats
+  manifest.json          config, seed, generator version, pinned scorer version, coverage matrix
+  default.jsonl          filename, doc_text, prompt, metadata
+  ground_truth.jsonl     the 35 ground-truth columns, gt_fields with gt_presence
+  bundles.jsonl          claim files: related documents under one matter_id
+  extended/<doc>.json    Layer B sidecar (spans, as-printed values, defects, world)
+  pages/<doc>/*.png      image modality, when rendered
+  defects.jsonl          registry of every injected defect
 ```
 
-The tasks this supports, each with labels: document classification; packet splitting and
-page ordering; key-value extraction; line-item extraction; cross-document consistency;
-validity and outcome prediction; routing.
-
-Exports are thin converters from the canonical label record to whatever the pipeline and
-labeling tools consume (token-level tags, question-answer pairs, a labeling-tool import).
-Which ones to build first depends on the answer to question 1 in section 14.
-
-**Scoring harness:** field-level exact match on `canonical`, normalised match (dates,
-money, names), string similarity for free text, box overlap where the pipeline returns
-positions, line-item matching, and classification/splitting metrics — all broken down by
-every coverage axis and by `legibility`, so results read as "auto loss notices, Q4,
-handwritten: date_of_loss 81%".
+- `annotation_method = synthetic`, `annotation_source` names this generator and version,
+  `source_corpus` is a new corpus key for this suite.
+- `expected_subclass` uses the existing closed list where it fits (auto, property). New
+  lines need new subclass keys in the scorer's registry before they can be published into
+  the shared dataset; until then they are emitted under a clearly separate dataset name
+  (question 2).
+- Filenames are stable and unique so the `md5(filename)` split rule gives a fixed split.
+- Tasks supported, each with labels: class and subclass routing, field extraction, intent,
+  determination and denial reasons, checklist evidence, review routing, and matter grouping.
 
 ---
 
 ## 11. Quality assurance of the generator itself
 
-- **Schema tests:** every emitted record validates; every template's field map covers its
-  required Tier 1 fields.
-- **Round-trip test:** for Q1 output, text read back from the PDF inside each label box
-  must equal `as_printed`. This is the test that guarantees labels match pages.
+- **Contract tests:** every emitted row validates against `InsuranceClaimExtraction`, the
+  empty-field contract and the scorer's registry; every `populated` scalar is found
+  verbatim in `doc_text`; determination and denial reasons are consistent.
+- **Perfect-answer test:** feeding the ground truth back to `llm-dojo-scoring` as a
+  prediction must score 1.0 on every scored field. This catches labels the scorer cannot
+  credit.
+- **Round-trip test (images):** text read back from the clean PDF inside each label box
+  must equal the as-printed value.
 - **Property-based tests:** world invariants (dates ordered, totals sum, checksums valid)
   hold for any seed; an injected defect breaks exactly the invariant it claims to.
 - **Double derivation:** outcome engine and independent re-derivation agree on clean data
@@ -425,32 +505,33 @@ Each phase ends with something usable by the mailroom team.
 
 | Phase | Delivers | Done when |
 |---|---|---|
-| 0 Foundations | Repo skeleton, config, seeding, CLI, CI | `icm generate --config smoke.yaml` runs and is deterministic |
-| 1 Core schema | Tier 1 + auto and property Tier 2 models, label record, JSON Schema, scoring harness skeleton | Schemas published; scorer runs on hand-written fixtures |
-| 2 World + validity | World sampler, rule engine, defect registry, double derivation for auto and property | Invariant and double-derivation tests pass over 10k claims |
-| 3 First templates | Structural clones of auto and property loss notices + repair estimate + cover letter, Q1 only | Round-trip test passes on every field |
-| 4 Noise | Layers 1–3, quality tiers, box transforms, legibility | Labeled Q1–Q5 set of 1k packets; contact sheets reviewed |
-| 5 Packets | Layer 4, packet planner, splitting/ordering labels, exports | First end-to-end run through the mailroom pipeline, scored by cell |
-| 6 Health family | CMS-1500, UB-04, dental, EOB, itemised bill; code tables | Same gates as phases 3–4 for the new forms |
-| 7 Remaining lines | Workers' comp, liability, life/disability, travel; public-form fill and bring-your-own-blank modes | Coverage matrix has no empty cell in the agreed scope |
-| 8 Calibration loop | Realism calibration, failure-driven generation ("more of what the pipeline gets wrong") | Pipeline error analysis feeds back into dataset configs |
+| 0 Foundations | Repo skeleton, config, seeding, CLI, CI, pinned `llm-dojo-scoring` | `icm generate --config smoke.yaml` runs and is deterministic |
+| 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows load in the sandbox and score 1.0 against themselves |
+| 2 World + rules | World sampler, rule engine with reason codes, defect registry, double derivation for auto, property and liability | Invariant and double-derivation tests pass over 10k claims |
+| 3 Gap-filling text set | Text templates (T0) for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement | A balanced set covering every `claim_type`, determination and intent value is scored end to end in the sandbox |
+| 4 Text noise | Content and fill noise, tiers T1–T4, verbatim re-check policy | Same set at each tier; score drop is attributable per tier and field |
+| 5 Claim files | Multi-document matters, cross-document conflicts, review-routing labels, streams with distractors | Bundles load in the sandbox; grouping and review expectations scored |
+| 6 Form layouts | Structural clones of the standard form families rendered to both text and PDF; health professional, institutional and dental forms | Round-trip test passes; text from forms matches tier T2 statistics |
+| 7 Image modality | Capture noise Q1–Q5, OCR-derived text, page images to the specialist | Paired text and image runs scored on the same claims |
+| 8 Calibration loop | Realism calibration; failure-driven generation ("more of what the pipeline gets wrong") | Pipeline error analysis feeds back into dataset configs |
 
-Phases 1–3 are the critical path; 6 and 7 can run in parallel once 5 is done. Adding a form
-after phase 5 should be a template, a field map and a fixture — no engine changes.
+Phases 1–3 are the critical path and deliver the first scored, gap-filling dataset without
+any image work. Phases 4–5 and 6–7 are independent tracks after that. Adding a form after
+phase 3 should be a template, a field map and a fixture — no engine changes.
 
 **Proposed layout**
 
 ```
 icm/
-  schema/      core, extensions, label record
+  schema/      Layer A binding, Layer B models, label record
   world/       entities, samplers, reference data
   rules/       validity checks, outcome, rederive
   scenarios/   defect injectors + registry
   templates/   <family>/<variant>/{layout.html, fieldmap.yaml, meta.yaml}
-  render/      html→pdf, pdf form fill, box capture
-  noise/       content, fill, capture, packet
-  export/      canonical + converters
-  score/       metrics, coverage report
+  render/      text, html→pdf, pdf form fill, span and box capture
+  noise/       content, fill, text capture, image capture, claim file
+  export/      mailroom-dataset rows, sidecars
+  audit/       contract tests, coverage report
 configs/  tests/  docs/
 ```
 
@@ -458,17 +539,23 @@ configs/  tests/  docs/
 
 ## 14. Open questions
 
-1. **What does the mailroom pipeline consume and emit today?** Field names, label format,
-   whether it uses positions, whether it works on packets or single documents. If a schema
-   already exists, section 5 should map onto it rather than replace it.
-2. **Market.** US forms are assumed because the well-known standard claim forms are US
-   ones. The reference repository is India-based. Which markets matter?
-3. **Form licences.** Does the organisation hold licences for the copyrighted form
-   families, and will generated data stay internal? This decides how much is built as
-   structural clones versus real blanks.
-4. **Line priority.** Auto and property are proposed first, then health. Is that the order
-   the coverage map needs?
-5. **Real samples.** Is there any real scanned mail (even a few hundred pages, internal
-   only) available to calibrate noise against?
-6. **"This repository, and similar like it."** Should the plan also cover adapting other
-   existing generators into this suite, and if so which ones?
+Question 1 of revision 1 (what the pipeline consumes) is answered by section 3.
+
+1. **Where do generated rows go?** A separate synthetic dataset the sandbox loads by name
+   (my default), or a new block inside mailroom-dataset at its next version?
+2. **Subclasses for new lines.** Liability, workers' comp and life have no subclass key in
+   the scorer's closed list. Add keys upstream in `llm-dojo-scoring`, or keep new lines in
+   a separate dataset until then?
+3. **Label convention under noise.** When the document prints a date as `3/14/26`, or OCR
+   noise breaks a claim number, should the label hold the clean value (tests recovery) or
+   follow the page (keeps the verbatim contract strict)? My default: ids and names follow
+   the page, dates and money hold the normalised value, and a field destroyed by noise is
+   dropped from scoring for that row.
+4. **Market.** US forms are assumed. Which markets matter?
+5. **Form licences.** Does the organisation hold licences for the copyrighted form
+   families, and will generated data stay internal or be published like mailroom-dataset?
+   Publishing rules out anything but our own layouts.
+6. **Image modality priority.** The pipeline is text-first, so images are planned last
+   (phase 7). Is scanned-page input closer than that plan assumes?
+7. **Real samples.** Is any real scanned or received claim mail available internally to
+   calibrate noise against?
