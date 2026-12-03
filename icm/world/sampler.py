@@ -1,0 +1,117 @@
+"""Sample one clean, valid claim. Defects are added afterwards by ``icm.scenarios``.
+
+A clean claim passes every rule and is approved in full; the tests assert it.
+"""
+
+from __future__ import annotations
+
+import random
+from datetime import date, timedelta
+
+from ..schema.world import Attachment, Claim, Coverage, LineItem, Loss, Party, Policy
+from . import reference as ref
+
+
+_AREA_CODES = [n for n in range(205, 990) if n % 100 != 11]
+
+
+def _address(rng: random.Random) -> tuple[str, str]:
+    city, state, zip2 = rng.choice(ref.CITIES)
+    street = f"{rng.randint(100, 9899)} {rng.choice(ref.STREETS)}"
+    return f"{street}, {city}, {state} {zip2}{rng.randint(0, 999):03d}", f"{city}, {state}"
+
+
+def _person(rng: random.Random) -> str:
+    return f"{rng.choice(ref.FIRST_NAMES)} {rng.choice(ref.LAST_NAMES)}"
+
+
+def _party(rng: random.Random, kind: str) -> Party:
+    name = _person(rng) if kind == "person" else rng.choice(ref.BUSINESSES)
+    address, _ = _address(rng)
+    local = "".join(ch for ch in name.lower().replace(" ", ".") if ch.isalnum() or ch == ".").strip(".")
+    return Party(
+        name=name, kind=kind, address=address,
+        phone=f"({rng.choice(_AREA_CODES)}) 555-01{rng.randint(0, 99):02d}",
+        email=f"{local}@example.com",
+    )
+
+
+def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim:
+    line = ref.LINES[lob]
+    carrier, claim_pattern, policy_pattern = rng.choice(ref.CARRIERS)
+
+    # Dates: loss inside the policy period, reported promptly, all in the past.
+    effective = as_of - timedelta(days=rng.randint(45, 400))
+    expiration = effective + timedelta(days=365)
+    latest_loss = min(expiration, as_of - timedelta(days=25))
+    date_of_loss = effective + timedelta(days=rng.randint(1, (latest_loss - effective).days))
+    date_filed = date_of_loss + timedelta(days=rng.randint(0, 20))
+    decision_date = min(as_of, date_filed + timedelta(days=rng.randint(3, 30)))
+
+    # Claim serials are a bijection of the index, so claim numbers never collide.
+    year = date_filed.year
+    codes = {"y": year, "y2": year % 100, "L": line.code}
+    claim_number = claim_pattern.format(**codes, n=(index * 7919) % 900_000 + 100_000)
+    policy_number = policy_pattern.format(**codes, n=rng.randint(1_000_000, 9_999_999))
+
+    limit = rng.choice(line.limits) * 100
+    deductible = rng.choice(line.deductibles) * 100
+    coverage = Coverage(
+        code=line.coverage_code, name=line.coverage_name, limit_cents=limit, deductible_cents=deductible,
+        covered_perils=[p.key for p in line.covered], excluded_perils=[p.key for p in line.excluded],
+    )
+    policy = Policy(
+        number=policy_number, lob=lob, carrier=carrier, agency=rng.choice(ref.AGENCIES),
+        effective=effective, expiration=expiration, notice_limit_days=line.notice_limit_days, coverage=coverage,
+    )
+
+    insured = _party(rng, "business" if line.third_party else "person")
+    claimant = _party(rng, "person") if line.third_party else insured
+    peril = rng.choice(line.covered)
+    _, loss_city = _address(rng)
+    location = insured.address if lob != "auto" else f"{rng.choice(ref.STREETS)} near {rng.choice(ref.STREETS)}, {loss_city}"
+
+    items = build_items(rng, peril, limit, deductible)
+    attachments = build_attachments(rng, line, peril)
+    report_number = None
+    if any(a.kind in ("police_report", "fire_report") for a in attachments):
+        report_number = f"{rng.choice(('PR', 'IR', 'CAD'))}-{date_of_loss.year}-{rng.randint(10000, 99999)}"
+        for a in attachments:
+            if a.kind in ("police_report", "fire_report"):
+                a.reference = report_number
+
+    return Claim(
+        claim_id=f"ICM-{index:06d}", index=index, claim_number=claim_number, lob=lob, policy=policy,
+        insured=insured, claimant=claimant, claimant_relationship="third_party" if line.third_party else "insured",
+        adjuster=_person(rng),
+        loss=Loss(peril=peril.key, date_of_loss=date_of_loss, location=location,
+                  description=rng.choice(peril.descriptions), authority_report_number=report_number),
+        line_items=items, date_filed=date_filed, decision_date=decision_date, attachments=attachments,
+        prior_claims_12m=rng.randint(0, 2),
+    )
+
+
+def build_items(rng: random.Random, peril: ref.Peril, limit: int, deductible: int) -> list[LineItem]:
+    """Line items for a peril, kept above the deductible and below 85% of the limit."""
+    chosen = rng.sample(peril.items, k=rng.randint(max(1, len(peril.items) - 1), len(peril.items)))
+    items = [LineItem(description=d, amount_cents=rng.randint(lo * 100, hi * 100)) for d, lo, hi in chosen]
+    total = sum(i.amount_cents for i in items)
+    ceiling = int(limit * 0.85)
+    floor = deductible + 20000
+    if total > ceiling:
+        items = _rescale(items, ceiling)
+    elif total < floor:
+        items = _rescale(items, floor + rng.randint(0, 50000))
+    return items
+
+
+def _rescale(items: list[LineItem], target: int) -> list[LineItem]:
+    total = sum(i.amount_cents for i in items)
+    scaled = [max(100, i.amount_cents * target // total) for i in items]
+    scaled[0] += target - sum(scaled)  # exact total; rounding goes to the first item
+    return [LineItem(description=i.description, amount_cents=a, covered=i.covered) for i, a in zip(items, scaled)]
+
+
+def build_attachments(rng: random.Random, line: ref.Line, peril: ref.Peril) -> list[Attachment]:
+    kinds = list(dict.fromkeys((*line.base_documents, *peril.extra_documents)))
+    return [Attachment(kind=k, required=True) for k in kinds]

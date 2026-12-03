@@ -1,0 +1,142 @@
+"""Defect injectors: each turns a clean claim into one with a known, registered problem.
+
+A defect changes the claim *world* (what is true), so the rules derive a
+different outcome. Document-level noise, which changes how well a document
+conveys the truth, is a separate layer (design section 9).
+"""
+
+from __future__ import annotations
+
+import random
+from datetime import timedelta
+from typing import Callable
+
+from ..schema.world import Claim, Defect, LineItem
+from ..world import reference as ref
+from ..world.sampler import build_items
+
+Injector = Callable[[Claim, random.Random], tuple[list[str], str]]
+
+
+def _shift_policy(claim: Claim, effective) -> None:
+    claim.policy.effective = effective
+    claim.policy.expiration = effective + timedelta(days=365)
+
+
+def _not_a_new_policy(claim: Claim) -> None:
+    """Keep an amount defect from also tripping the investigation referral."""
+    if (claim.loss.date_of_loss - claim.policy.effective).days <= 30:
+        _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=40))
+
+
+def loss_before_inception(claim: Claim, rng: random.Random):
+    _shift_policy(claim, claim.loss.date_of_loss + timedelta(days=rng.randint(1, 30)))
+    return ["policy.effective", "policy.expiration"], "Policy period moved to start after the date of loss."
+
+
+def loss_after_expiration(claim: Claim, rng: random.Random):
+    expiration = claim.loss.date_of_loss - timedelta(days=rng.randint(1, 30))
+    _shift_policy(claim, expiration - timedelta(days=365))
+    return ["policy.effective", "policy.expiration"], "Policy period moved to end before the date of loss."
+
+
+def policy_cancelled_before_loss(claim: Claim, rng: random.Random):
+    gap = (claim.loss.date_of_loss - claim.policy.effective).days  # >= 1 for a clean claim
+    claim.policy.cancelled_on = claim.loss.date_of_loss - timedelta(days=rng.randint(1, min(20, gap)))
+    claim.policy.cancel_reason = rng.choice(("non-payment of premium", "the insured's written request"))
+    return ["policy.cancelled_on", "policy.cancel_reason"], "Policy cancelled before the date of loss."
+
+
+def duplicate_claim(claim: Claim, rng: random.Random):
+    digits = "".join(ch for ch in claim.claim_number if ch.isdigit())
+    claim.duplicate_of = claim.claim_number.replace(digits[-4:], f"{(int(digits[-4:]) + rng.randint(1, 900)) % 10000:04d}")
+    return ["duplicate_of"], "Same loss already handled under an earlier claim number."
+
+
+def excluded_peril(claim: Claim, rng: random.Random):
+    line = ref.LINES[claim.lob]
+    peril = rng.choice(line.excluded)
+    cov = claim.policy.coverage
+    claim.loss.peril = peril.key
+    claim.loss.description = rng.choice(peril.descriptions)
+    claim.line_items = build_items(rng, peril, cov.limit_cents, cov.deductible_cents)
+    return ["loss.peril", "loss.description", "line_items"], f"Cause of loss changed to an excluded peril ({peril.key})."
+
+
+def late_notice(claim: Claim, rng: random.Random):
+    delay = claim.policy.notice_limit_days + rng.randint(1, 60)
+    claim.loss.date_of_loss = claim.date_filed - timedelta(days=delay)
+    if claim.loss.date_of_loss - timedelta(days=40) < claim.policy.effective:
+        _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=40))
+    return ["loss.date_of_loss"], f"Loss reported {delay} days after it occurred."
+
+
+def missing_required_document(claim: Claim, rng: random.Random):
+    missing = rng.choice([a for a in claim.attachments if a.required and a.kind != "claim_form"])
+    missing.received = False
+    return [f"attachments.{missing.kind}"], f"Required document not received: {missing.kind}."
+
+
+def fraud_indicators(claim: Claim, rng: random.Random):
+    claim.prior_claims_12m = rng.randint(3, 5)
+    _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=rng.randint(1, 30)))
+    return ["prior_claims_12m", "policy.effective"], "Repeat claimant with a loss shortly after policy inception."
+
+
+def over_limit(claim: Claim, rng: random.Random):
+    target = int(claim.policy.coverage.limit_cents * rng.uniform(1.1, 1.6))
+    total = claim.claimed_cents
+    for item in claim.line_items:
+        item.amount_cents = item.amount_cents * target // total
+    claim.line_items[0].amount_cents += target - claim.claimed_cents
+    _not_a_new_policy(claim)
+    return ["line_items"], "Claimed amount raised above the policy limit."
+
+
+def item_not_covered(claim: Claim, rng: random.Random):
+    line = ref.LINES[claim.lob]
+    amount = rng.randint(15000, max(20000, claim.claimed_cents // 4))
+    claim.line_items.append(LineItem(description=rng.choice(line.non_covered_items), amount_cents=amount, covered=False))
+    _not_a_new_policy(claim)
+    return ["line_items"], "A claimed item is not covered by the policy."
+
+
+def below_deductible(claim: Claim, rng: random.Random):
+    first = claim.line_items[0]
+    deductible = claim.policy.coverage.deductible_cents
+    first.amount_cents = rng.randint(deductible * 4 // 10, deductible)
+    claim.line_items = [first]
+    return ["line_items"], "Covered amount does not exceed the deductible."
+
+
+#: kind -> (injector, reason the rules must derive, determination)
+REGISTRY: dict[str, tuple[Injector, str]] = {
+    "loss_before_inception": (loss_before_inception, "R_LOSS_BEFORE_INCEPTION"),
+    "loss_after_expiration": (loss_after_expiration, "R_LOSS_AFTER_EXPIRATION"),
+    "policy_cancelled_before_loss": (policy_cancelled_before_loss, "R_POLICY_NOT_IN_FORCE"),
+    "duplicate_claim": (duplicate_claim, "R_DUPLICATE"),
+    "excluded_peril": (excluded_peril, "R_EXCLUSION"),
+    "late_notice": (late_notice, "R_LATE_NOTICE"),
+    "missing_required_document": (missing_required_document, "R_DOCS_MISSING"),
+    "fraud_indicators": (fraud_indicators, "R_SIU_REFERRAL"),
+    "over_limit": (over_limit, "R_OVER_LIMIT"),
+    "item_not_covered": (item_not_covered, "R_ITEM_NOT_COVERED"),
+    "below_deductible": (below_deductible, "R_BELOW_DEDUCTIBLE"),
+}
+
+
+def applicable(claim: Claim) -> list[str]:
+    """Defect kinds that can be applied to this claim."""
+    kinds = list(REGISTRY)
+    if claim.policy.coverage.deductible_cents < 2000:
+        kinds.remove("below_deductible")
+    return kinds
+
+
+def inject(claim: Claim, kind: str, rng: random.Random) -> Defect:
+    injector, reason = REGISTRY[kind]
+    touched, description = injector(claim, rng)
+    return Defect(
+        defect_id=f"{claim.claim_id}-D1", claim_id=claim.claim_id, kind=kind, expected_reason=reason,
+        expected_determination=ref.REASONS[reason][0], touched=touched, description=description,
+    )
