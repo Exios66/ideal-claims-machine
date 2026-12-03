@@ -1,14 +1,15 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review, revision 2 · 2026-12-03
+**Status:** draft for review, revision 3 · 2026-12-03
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
 `llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`
-(mailroom-dataset v9.3)
+(mailroom-dataset v9.3), `Exios66/mailroom-dojo` @ `bbe0d05` (the lean rewrite workspace)
 
 Revision 2 replaces the assumed schema, label format and scorer of revision 1 with the ones
 the mailroom already uses, and reorders the build around the gaps measured in the current
-corpus (section 3).
+corpus (section 3). Revision 3 records two decisions (section 10a): output is a separate
+dataset, and integration lands in mailroom-dojo while the sandbox is frozen as a baseline.
 
 Items marked **[my call]** are decisions made in this draft that nobody has confirmed yet.
 Section 14 lists the questions whose answers would change what gets built.
@@ -39,7 +40,8 @@ examples on demand.
   OCR or heuristics.
 - The core schema is the first thing built; every template, scenario and noise option is
   added only once it can emit labels against that schema.
-- Output loads directly into the mailroom sandbox and is scored by the mailroom's own scorer.
+- Output is a separate dataset in the mailroom's row format, scored by the mailroom's own
+  scorer: in mailroom-dojo going forward, and in the frozen sandbox as the baseline.
 - Coverage is requested declaratively ("500 auto collision claims, 20% invalid, quality
   tiers 2–4") and reported back as a coverage matrix.
 - Each kind of variance is an independent, recorded dial, so a pipeline failure can be
@@ -454,12 +456,58 @@ dataset/
 - `annotation_method = synthetic`, `annotation_source` names this generator and version,
   `source_corpus` is a new corpus key for this suite.
 - `expected_subclass` uses the existing closed list where it fits (auto, property). New
-  lines need new subclass keys in the scorer's registry before they can be published into
-  the shared dataset; until then they are emitted under a clearly separate dataset name
-  (question 2).
+  lines carry new subclass keys that are defined only in the mailroom-dojo module
+  (section 10a); the frozen sandbox is not changed to know them.
 - Filenames are stable and unique so the `md5(filename)` split rule gives a fixed split.
 - Tasks supported, each with labels: class and subclass routing, field extraction, intent,
   determination and denial reasons, checklist evidence, review routing, and matter grouping.
+
+---
+
+## 10a. Where it lands: mailroom-dojo and the frozen sandbox (decided)
+
+**Decided:** generated claims are a **separate dataset**, never merged into
+mailroom-dataset. Support for it is an **additional module in mailroom-dojo**, the
+all-in-one workspace that holds the newest pipeline iterations. **local-mailroom-sandbox
+is being frozen** so it can be versioned and kept as the production comparison point; this
+plan makes no changes to it.
+
+| Repository | Role for this suite | Changes |
+|---|---|---|
+| `ideal-claims-machine` | The generator, its templates, audits and the dataset release | all of the build |
+| `mailroom-dojo` | Consumes the dataset: vocabularies, label snapshot, coverage, scoring | one new module (below) |
+| `local-mailroom-sandbox` | Frozen baseline: the same dataset run through the pinned pipeline and scorer | none |
+
+**The mailroom-dojo module [my call on shape, to be planned in that repository]**
+
+mailroom-dojo is a set of packages with one-way dependencies, versioned vocabularies in
+`packages/dictionaries`, and labels as hash-checked snapshots built by importers in
+`packages/labels`. The module follows those conventions rather than adding a new mechanism:
+
+- *Vocabulary:* the new claim subclasses (liability, workers' comp, life and any finer
+  lines) as a versioned dictionary entry; `claim_type`, `coverage_determination` and
+  `insurance_claim_intent` already exist there and are reused unchanged.
+- *Labels:* an importer that turns a released dataset into a label snapshot, with its own
+  layer name so synthetic labels are never mistaken for hub or reviewed labels.
+- *Profile:* a client profile listing the class, fields, field types and vocabularies for
+  the synthetic claims set.
+- *Coverage and scoring:* reuse the existing coverage report and field-type scorers; the
+  coverage axes of section 7 are passed through as row metadata.
+
+It gets its own dated plan in `mailroom-dojo/docs/plans/`, written against that
+repository's master design, once this plan is approved.
+
+**Consequences for this build**
+
+- The dataset release is the interface: a versioned, hash-manifested set of files. Neither
+  consumer imports generator code, and the generator imports no mailroom code at runtime.
+  Contract tests pin the schema and vocabularies by version instead.
+- Because the sandbox is frozen, the baseline run only uses what it already understands.
+  `claim_type` already covers every line, so field extraction can be compared on the full
+  set; scoring of the new subclass keys happens only in mailroom-dojo. (To be confirmed by
+  a smoke run in phase 1.)
+- Each dataset release records which sandbox version and which mailroom-dojo version it was
+  validated against, so later pipeline iterations are compared on identical documents.
 
 ---
 
@@ -505,12 +553,12 @@ Each phase ends with something usable by the mailroom team.
 
 | Phase | Delivers | Done when |
 |---|---|---|
-| 0 Foundations | Repo skeleton, config, seeding, CLI, CI, pinned `llm-dojo-scoring` | `icm generate --config smoke.yaml` runs and is deterministic |
-| 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows load in the sandbox and score 1.0 against themselves |
+| 0 Foundations | Repo skeleton, config, seeding, CLI, CI, pinned contract versions | `icm generate --config smoke.yaml` runs and is deterministic |
+| 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows run through the frozen sandbox and score 1.0 against themselves; mailroom-dojo module planned |
 | 2 World + rules | World sampler, rule engine with reason codes, defect registry, double derivation for auto, property and liability | Invariant and double-derivation tests pass over 10k claims |
-| 3 Gap-filling text set | Text templates (T0) for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement | A balanced set covering every `claim_type`, determination and intent value is scored end to end in the sandbox |
+| 3 Gap-filling text set | Text templates (T0) for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement | A balanced set covering every `claim_type`, determination and intent value is scored in the frozen sandbox (baseline) and imported as a snapshot in mailroom-dojo |
 | 4 Text noise | Content and fill noise, tiers T1–T4, verbatim re-check policy | Same set at each tier; score drop is attributable per tier and field |
-| 5 Claim files | Multi-document matters, cross-document conflicts, review-routing labels, streams with distractors | Bundles load in the sandbox; grouping and review expectations scored |
+| 5 Claim files | Multi-document matters, cross-document conflicts, review-routing labels, streams with distractors | Claim files import in mailroom-dojo; grouping and review expectations scored |
 | 6 Form layouts | Structural clones of the standard form families rendered to both text and PDF; health professional, institutional and dental forms | Round-trip test passes; text from forms matches tier T2 statistics |
 | 7 Image modality | Capture noise Q1–Q5, OCR-derived text, page images to the specialist | Paired text and image runs scored on the same claims |
 | 8 Calibration loop | Realism calibration; failure-driven generation ("more of what the pipeline gets wrong") | Pipeline error analysis feeds back into dataset configs |
@@ -540,12 +588,9 @@ configs/  tests/  docs/
 ## 14. Open questions
 
 Question 1 of revision 1 (what the pipeline consumes) is answered by section 3.
+Questions 1 and 2 of revision 2 (where rows go, subclasses for new lines) are decided in
+section 10a.
 
-1. **Where do generated rows go?** A separate synthetic dataset the sandbox loads by name
-   (my default), or a new block inside mailroom-dataset at its next version?
-2. **Subclasses for new lines.** Liability, workers' comp and life have no subclass key in
-   the scorer's closed list. Add keys upstream in `llm-dojo-scoring`, or keep new lines in
-   a separate dataset until then?
 3. **Label convention under noise.** When the document prints a date as `3/14/26`, or OCR
    noise breaks a claim number, should the label hold the clean value (tests recovery) or
    follow the page (keeps the verbatim contract strict)? My default: ids and names follow
