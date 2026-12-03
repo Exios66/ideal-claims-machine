@@ -1,6 +1,6 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review, revision 4 · 2026-12-03
+**Status:** draft for review, revision 5 · 2026-12-03
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
 `llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`
@@ -11,6 +11,8 @@ the mailroom already uses, and reorders the build around the gaps measured in th
 corpus (section 3). Revision 3 records two decisions (section 10a): output is a separate
 dataset, and integration lands in mailroom-dojo while the sandbox is frozen as a baseline. Revision 4
 adds the Hugging Face survey (section 2a) and the decided noise principle (section 9).
+Revision 5 makes rendered PDFs, attachments and scanned-page images first-class (sections
+4a and 6a) and moves them forward in the build order.
 
 Items marked **[my call]** are decisions made in this draft that nobody has confirmed yet.
 Section 14 lists the questions whose answers would change what gets built.
@@ -176,8 +178,9 @@ Read from the two mailroom repositories. These are fixed points; the suite confo
 
 **The pipeline reads text.** A document is a row with `filename`, `doc_text`, `prompt`,
 `metadata`. The claims specialist extracts from `doc_text` and can optionally be given page
-images as well. So the primary product of this suite is text; page images are a second
-modality layered on the same claim, not the starting point.
+images as well. The frozen sandbox is therefore the *text* baseline. Scanned-page input is a decided
+requirement for the next pipeline iterations in mailroom-dojo (section 4a), so every claim
+is produced as a rendered PDF and page images as well as text.
 
 **The extraction contract is `InsuranceClaimExtraction`** (17 fields, typed by the scorer):
 
@@ -305,6 +308,35 @@ for schema validation and scoring, not reimplemented.
 
 ---
 
+## 4a. Three renditions of every document (decided)
+
+Every document in every claim is produced in three linked renditions from one layout
+definition and one label record. Scanned-page input matters: the aim is to move the
+pipeline from text-only experiments to classification and extraction starting from an
+uploaded low-quality image, using multimodal models.
+
+| Rendition | What it is | Who consumes it |
+|---|---|---|
+| **PDF** | A rendered document that looks like a real one of its class: letterhead, form grid, tables, signatures, stamps, page furniture | Humans reviewing realism; source of the other two |
+| **Page images** | The PDF as it would arrive: printed, filled, scanned, faxed or photographed, at a recorded quality grade | Multimodal models; the image-input experiments |
+| **Text** | `doc_text`, in two variants: clean text from the born-digital PDF, and text recovered by OCR from the page images | The current text pipeline and the frozen baseline |
+
+Rules that keep the three honest:
+
+- One claim, one label record. The same field truth and extractability status (section 9)
+  apply to all three renditions; only positions differ (character spans in text, page and
+  box in images).
+- The image experiment gets **no text layer**. Degraded PDFs and images are rasterised, so
+  a model cannot read the answer from hidden text. Clean text and labels are kept out of
+  model inputs.
+- OCR text is produced by actually running OCR on the degraded image, not by simulating
+  errors, so the text and image experiments on a given document differ only in who does
+  the reading.
+- Rows for the text pipeline and rows for the image pipeline share a `document_id`, so
+  results are compared on identical claims.
+
+---
+
 ## 5. The extraction schema (built first)
 
 Two layers. The first is the mailroom's, unchanged. The second is ours and never leaks
@@ -387,6 +419,47 @@ from memorising a single layout.
 
 ---
 
+## 6a. Attachments
+
+A claim arrives as a file, not a form. Each claim's packet planner decides which
+attachments the scenario calls for, and each attachment is rendered from the same claim
+world, so names, dates, amounts and reference numbers agree with the claim (or disagree on
+purpose, as a registered defect).
+
+| Family | Documents | Mainly for |
+|---|---|---|
+| Authority reports | Police or crash report, fire department incident report, theft report | auto, property, liability |
+| Medical | Itemised medical bill, hospital statement, EOB, physician's report, discharge summary, work-status note, prescription receipt, independent medical exam report | health, workers' comp, liability, disability |
+| Costs | Repair estimate, contractor estimate, invoice, receipt, tow or rental bill, contents inventory with values, wage statement | auto, property, workers' comp |
+| Correspondence | Cover letter, claimant letter or email printout, acknowledgment, request for information, reservation of rights, denial or partial-approval letter, demand letter, attorney letter of representation, subrogation notice, fax cover sheet | all |
+| Legal | Summons and complaint, court order, judgment, release and settlement agreement, sworn proof of loss, notarised affidavit | liability, life, disputed claims |
+| Transcripts | Recorded statement of insured or witness, examination under oath excerpt, call-centre intake transcript | liability, auto, investigated claims |
+| Identity and status | Policy declarations page, driver licence or ID specimen, vehicle registration, death certificate, beneficiary designation, employer's first report | all, life, workers' comp |
+| Evidence sheets | Photo sheet with captions (damage photos as labeled placeholders) | auto, property |
+
+How attachments are handled:
+
+- **Role in the claim file.** Each attachment row carries the claim's `matter_id`, a
+  `group_role` (for example `claim_form`, `police_report`, `medical_bill`) and links to its
+  siblings. The claim form's `supporting_documents` lists the attachments it refers to;
+  an attachment that is referred to but not sent, or sent but not referred to, is a
+  registered defect.
+- **Labels.** An attachment that is itself claim documentation is labeled against the claim
+  schema with the fields it actually states, the rest marked absent. Its own entities
+  (report number, officer, provider, line items, case number, court, speakers) go in the
+  sidecar.
+- **Classification is an open point.** Some attachments belong to other mailroom classes
+  when they stand alone (a letter is `correspondence`). Whether an attachment inside a
+  claim file is expected to route as `insurance_claim` or as its own class is question 2
+  in section 14.
+- **Realism without impersonation.** Authority, court and medical documents use invented
+  agencies, courts, facilities and case-number formats, with our own layouts. No real
+  seals, badges, court captions or agency form numbers (section 12).
+- **Length stays bounded.** Attachments are one to four pages; transcripts and court
+  papers are excerpts. The claim file as a whole stays a short-document extraction task.
+
+---
+
 ## 7. Coverage map
 
 A dataset is specified as a distribution over these axes; the generator reports the
@@ -463,8 +536,8 @@ Layers 1–2 change what is on the page; layers 3–4 change how it is seen.
 | 3 Capture | Skew, rotation, resolution, JPEG and fax compression, bilevel thresholding, speckle, streaks, fold and staple marks, hole punches, shadows, perspective from a phone photo, partial crop, bleed-through | Boxes transformed with the image; `legibility` computed |
 | 4 Claim file | Related documents that agree or deliberately conflict; duplicates; an attachment from another claim; unrelated mail interleaved | `matter_id`, `group_role`, `related_document_ids`; conflicts registered as defects |
 
-**Text is the first-class capture target**, because the pipeline reads `doc_text`. Text
-tiers are built before any image work:
+Clean text needs its own degradation ladder for the text-only pipeline, independent of
+images (PDF extraction and form flattening damage text even with no scan involved):
 
 | Tier | `doc_text` looks like |
 |---|---|
@@ -540,7 +613,10 @@ dataset/
   ground_truth.jsonl     the 35 ground-truth columns, gt_fields with gt_presence
   bundles.jsonl          claim files: related documents under one matter_id
   extended/<doc>.json    Layer B sidecar (spans, as-printed values, defects, world)
-  pages/<doc>/*.png      image modality, when rendered
+  pdf/<doc>.pdf          rendered document (clean, and each degraded grade rasterised)
+  pages/<doc>/<grade>/*.png   page images per quality grade
+  ocr/<doc>/<grade>.txt  text recovered by OCR from those images
+  claim_files/<matter>.pdf    the whole claim file as one PDF, attachments in arrival order
   defects.jsonl          registry of every injected defect
 ```
 
@@ -630,6 +706,10 @@ suite must not be able to produce something usable as a real submission.
 - All people, policies and identifiers are synthetic and drawn from ranges that cannot be
   real (reserved phone prefixes, never-issued tax-ID ranges, non-routable email domains).
 - Carrier, agency and provider names are invented; no real company names or logos.
+- Police, fire, court and medical attachments name only invented agencies, courts,
+  facilities, officers and case numbers, and never reproduce a real seal, badge, caption
+  format or official form number. These are the documents most open to misuse, so the
+  visible synthetic marking cannot be turned off for them.
 - Every output carries synthetic-data provenance in file metadata and the manifest; a
   visible "SYNTHETIC — NOT A CLAIM" marking is on by default and is a recorded dial that can
   be turned off only for training sets **[my call]**.
@@ -647,15 +727,15 @@ Each phase ends with something usable by the mailroom team.
 | 0 Foundations | Repo skeleton, config, seeding, CLI, CI, pinned contract versions | `icm generate --config smoke.yaml` runs and is deterministic |
 | 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows run through the frozen sandbox and score 1.0 against themselves; mailroom-dojo module planned |
 | 2 World + rules | World sampler, rule engine with reason codes, defect registry, double derivation for auto, property and liability | Invariant and double-derivation tests pass over 10k claims |
-| 3 Gap-filling text set | Text templates (T0) for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement | A balanced set covering every `claim_type`, determination and intent value is scored in the frozen sandbox (baseline) and imported as a snapshot in mailroom-dojo |
-| 4 Text noise | Content and fill noise, tiers T1–T4, verbatim re-check policy | Same set at each tier; score drop is attributable per tier and field |
-| 5 Claim files | Multi-document matters, cross-document conflicts, review-routing labels, streams with distractors | Claim files import in mailroom-dojo; grouping and review expectations scored |
-| 6 Form layouts | Structural clones of the standard form families rendered to both text and PDF; health professional, institutional and dental forms | Round-trip test passes; text from forms matches tier T2 statistics |
-| 7 Image modality | Capture noise Q1–Q5, OCR-derived text, page images to the specialist | Paired text and image runs scored on the same claims |
-| 8 Calibration loop | Realism calibration; failure-driven generation ("more of what the pipeline gets wrong") | Pipeline error analysis feeds back into dataset configs |
+| 3 First claim files, three renditions | Render engine (layout → PDF, page images, text) and templates for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement; plus the core attachments (police report, medical bill, estimate, receipt, cover letter) | A balanced set covering every `claim_type`, determination and intent value exists as PDF, clean image and clean text; text rows scored in the frozen sandbox and imported in mailroom-dojo; contact sheets reviewed for likeness |
+| 4 Noise, all renditions | Content and fill noise; capture noise Q1–Q5 on images with real OCR text; text ladder T1–T4; extractability status and document grades | Paired set at every grade; score drop attributable per grade and field; unreadable fields correctly unscored |
+| 5 Full attachment library and claim-file defects | Legal papers, transcripts, medical records, identity and status documents; cross-document conflicts; missing and stray attachments; streams with distractors | Every attachment family renders; claim files import in mailroom-dojo; grouping and review expectations scored |
+| 6 Standard form layouts | Structural clones of the standard loss-notice families; health professional, institutional and dental forms; bring-your-own-blank fill | Round-trip test passes on every field of every form |
+| 7 Image-input experiments | Image rows and scoring for multimodal models in mailroom-dojo: classification and extraction from page images alone | Text-input and image-input runs compared on identical claims, by quality grade |
+| 8 Calibration loop | External comparator suite; realism calibration; failure-driven generation ("more of what the pipeline gets wrong") | Pipeline error analysis feeds back into dataset configs |
 
-Phases 1–3 are the critical path and deliver the first scored, gap-filling dataset without
-any image work. Phases 4–5 and 6–7 are independent tracks after that. Adding a form after
+Phases 1–3 are the critical path and deliver the first gap-filling dataset as PDFs, images
+and text together. Phases 4, 5 and 6 are independent tracks after that; 7 needs 4. Adding a form after
 phase 3 should be a template, a field map and a fixture — no engine changes.
 
 **Proposed layout**
@@ -666,8 +746,9 @@ icm/
   world/       entities, samplers, reference data
   rules/       validity checks, outcome, rederive
   scenarios/   defect injectors + registry
-  templates/   <family>/<variant>/{layout.html, fieldmap.yaml, meta.yaml}
-  render/      text, html→pdf, pdf form fill, span and box capture
+  templates/   forms/, letters/, attachments/ — each <family>/<variant>/{layout, fieldmap, meta}
+  packet/      which documents a claim needs; roles and links
+  render/      layout → pdf, page images, text; pdf form fill; span and box capture
   noise/       content, fill, text capture, image capture, claim file
   export/      mailroom-dataset rows, sidecars
   audit/       contract tests, coverage report
@@ -684,11 +765,14 @@ section 10a.
 
 Question 3 of revision 2 (labels under noise) is decided in section 9.
 
+2. **How should attachments route?** Inside a claim file, is a police report or a cover
+   letter expected to classify as `insurance_claim`, or as its own class (`correspondence`,
+   or a new one)? My default: `insurance_claim` with a `group_role`, since the existing
+   classes have no slot for police reports, bills or court papers.
 4. **Market.** US forms are assumed. Which markets matter?
 5. **Form licences.** Does the organisation hold licences for the copyrighted form
    families, and will generated data stay internal or be published like mailroom-dataset?
    Publishing rules out anything but our own layouts.
-6. **Image modality priority.** The pipeline is text-first, so images are planned last
-   (phase 7). Is scanned-page input closer than that plan assumes?
+6. *(decided: scanned-page input is in scope from phase 3; section 4a.)*
 7. **Real samples.** Is any real scanned or received claim mail available internally to
    calibrate noise against?
