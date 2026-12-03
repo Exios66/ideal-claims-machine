@@ -1,6 +1,6 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review, revision 5 · 2026-12-03
+**Status:** draft for review, revision 6 · 2026-12-03 · phases 0–2 built
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
 `llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`
@@ -379,6 +379,28 @@ plan does not assume that happens.
 
 ---
 
+## 5a. Growing the schema in increments (decided)
+
+The 17-field contract is the bare-bones core used for every claim document. It grows in
+small, versioned increments, each added only when it can be labeled by construction and
+scored. In the current mailroom dataset only insurance claims and correspondence record
+attachments at all, and only as a list of names, so attachments are the first increment.
+
+| Increment | Adds | Status |
+|---|---|---|
+| 0 Core | The 17 fields of section 3 | built (phases 0–2) |
+| 1 Attachment manifest | Per referenced attachment: kind, reference number, issuer, date, amount, received or missing | world model built; documents in phase 3 |
+| 2 Parties and contact | Claimant vs. insured, addresses, phone, representative | in the world model; unscored |
+| 3 Line items | Itemised amounts with covered / not covered | in the world model; unscored |
+| 4 Line-specific entities | Vehicle, property, injury, provider and so on (Layer B) | later phases |
+| 5 Attachment-internal entities | Report number and officer, provider and service lines, case number and court, speakers | with each attachment family |
+
+Each increment ships as sidecar truth first. It becomes a scored field when the
+mailroom-dojo module registers it, with a schema version recorded in the manifest so older
+releases stay comparable.
+
+---
+
 ## 6. Template library: real forms
 
 Every template is a registry entry: a layout, a **field map** (template field → core schema
@@ -631,6 +653,20 @@ dataset/
 
 ---
 
+## 10b. Publication (decided)
+
+The dataset is published on Hugging Face, and this repository is published with it so
+anyone can regenerate the set or tailor new claim documents with the same generation and
+PDF rendering. Consequences:
+
+- Only our own layouts are used. No licensed blank form, logo or official artwork is
+  shipped or rendered, so "bring-your-own-blank" (section 6, mode 2) stays a local option
+  and is never part of a release.
+- Fonts and any reference data must be redistributable; each is recorded with its licence.
+- The release carries a dataset card stating that everything is synthetic, how it was
+  generated, the exact generator version and config, and the licence.
+- The licences for the code and for the dataset are still to be chosen (section 14).
+
 ## 10a. Where it lands: mailroom-dojo and the frozen sandbox (decided)
 
 **Decided:** generated claims are a **separate dataset**, never merged into
@@ -769,10 +805,10 @@ Question 3 of revision 2 (labels under noise) is decided in section 9.
    letter expected to classify as `insurance_claim`, or as its own class (`correspondence`,
    or a new one)? My default: `insurance_claim` with a `group_role`, since the existing
    classes have no slot for police reports, bills or court papers.
-4. **Market.** US forms are assumed. Which markets matter?
-5. **Form licences.** Does the organisation hold licences for the copyrighted form
-   families, and will generated data stay internal or be published like mailroom-dataset?
-   Publishing rules out anything but our own layouts.
+4. **Market.** Which country's insurance conventions the documents follow. Phases 0–2
+   assume the United States (dollars, US addresses, US lines of business).
+5. **Licences for our own release.** One for the code and one for the dataset. Suggested:
+   Apache-2.0 for the code and CC BY 4.0 for the dataset.
 6. *(decided: scanned-page input is in scope from phase 3; section 4a.)*
 7. **Real samples.** Is any real scanned or received claim mail available internally to
    calibrate noise against?

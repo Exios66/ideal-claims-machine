@@ -1,0 +1,94 @@
+"""Determinism, the mailroom contract, and the audit catching what it should."""
+
+import hashlib
+import json
+from pathlib import Path
+
+from icm.audit.contract import audit
+from icm.cli import main
+from icm.config import GenConfig, load_config
+from icm.export.mailroom import decode_gt_fields, write_dataset
+from icm.generate import generate_claim
+from icm.schema import contract
+from icm.schema.extraction import ClaimExtraction
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest(directory: Path) -> dict[str, str]:
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.iterdir())}
+
+
+def rows(directory: Path, name: str) -> list[dict]:
+    return [json.loads(line) for line in (directory / name).read_text().splitlines()]
+
+
+def test_same_config_same_bytes(cfg, tmp_path):
+    write_dataset(cfg, tmp_path / "a")
+    write_dataset(cfg, tmp_path / "b")
+    assert digest(tmp_path / "a") == digest(tmp_path / "b")
+
+
+def test_a_claim_does_not_depend_on_run_size(cfg):
+    bigger = GenConfig.model_validate({**cfg.model_dump(), "n_claims": 5000})
+    for index in (0, 17, 89):
+        a, b = generate_claim(cfg, index), generate_claim(bigger, index)
+        assert a.claim == b.claim and [d.doc_text for d in a.documents] == [d.doc_text for d in b.documents]
+
+
+def test_different_seed_different_claims(cfg):
+    other = GenConfig.model_validate({**cfg.model_dump(), "seed": cfg.seed + 1})
+    assert generate_claim(cfg, 0).claim != generate_claim(other, 0).claim
+
+
+def test_dataset_conforms_to_the_mailroom_contract(cfg, tmp_path):
+    manifest = write_dataset(cfg, tmp_path)
+    assert audit(tmp_path) == []
+    truth = rows(tmp_path, "ground_truth.jsonl")
+    assert len(truth) == 2 * cfg.n_claims == manifest["files"]["default.jsonl"]["rows"]
+    seen = {"determination": set(), "intent": set(), "claim_type": set()}
+    for row in truth:
+        native = decode_gt_fields(row["gt_fields"])
+        extraction = ClaimExtraction.model_validate(native)
+        seen["determination"].add(extraction.coverage_determination)
+        seen["intent"].add(extraction.intent)
+        seen["claim_type"].add(extraction.claim_type)
+        assert set(json.loads(row["gt_fields"]["gt_presence"])) == set(contract.FIELD_TYPES)
+    assert seen["determination"] == set(contract.DETERMINATIONS)
+    assert seen["intent"] == {"claim_filing", "coverage_determination"}
+    assert seen["claim_type"] == {"auto", "property", "liability"}
+
+
+def test_spans_point_at_the_printed_value(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    text = {r["filename"]: r["doc_text"] for r in rows(tmp_path, "default.jsonl")}
+    checked = 0
+    for ext in rows(tmp_path, "extended.jsonl"):
+        for label in ext["fields"].values():
+            assert len(label["spans"]) == len(label["as_printed"])
+            for (start, end), printed in zip(label["spans"], label["as_printed"]):
+                assert text[ext["filename"]][start:end] == printed
+                checked += 1
+    assert checked > 10 * cfg.n_claims
+
+
+def test_audit_catches_a_label_that_left_the_page(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    path = tmp_path / "ground_truth.jsonl"
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    row["gt_fields"]["claim_number"] = "NOT-ON-THE-PAGE"
+    row["gt_fields"]["coverage_determination"] = "maybe"
+    path.write_text("\n".join([json.dumps(row), *lines[1:]]) + "\n")
+    findings = "\n".join(audit(tmp_path))
+    assert "claim_number value 'NOT-ON-THE-PAGE' is not in the text verbatim" in findings
+    assert "break the extraction schema" in findings
+    assert "sha256 differs from the manifest" in findings
+
+
+def test_cli_smoke(tmp_path, capsys):
+    out = tmp_path / "smoke"
+    assert main(["generate", "--config", str(ROOT / "configs/smoke.yaml"), "--out", str(out)]) == 0
+    assert main(["audit", str(out)]) == 0
+    assert "0 finding(s)" in capsys.readouterr().out
+    assert load_config(ROOT / "configs/smoke.yaml").n_claims == len(rows(out, "claims.jsonl"))
