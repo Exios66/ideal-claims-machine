@@ -1,6 +1,6 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review, revision 3 · 2026-12-03
+**Status:** draft for review, revision 4 · 2026-12-03
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
 `llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`
@@ -9,7 +9,8 @@
 Revision 2 replaces the assumed schema, label format and scorer of revision 1 with the ones
 the mailroom already uses, and reorders the build around the gaps measured in the current
 corpus (section 3). Revision 3 records two decisions (section 10a): output is a separate
-dataset, and integration lands in mailroom-dojo while the sandbox is frozen as a baseline.
+dataset, and integration lands in mailroom-dojo while the sandbox is frozen as a baseline. Revision 4
+adds the Hugging Face survey (section 2a) and the decided noise principle (section 9).
 
 Items marked **[my call]** are decisions made in this draft that nobody has confirmed yet.
 Section 14 lists the questions whose answers would change what gets built.
@@ -101,6 +102,71 @@ market setting (INR, Indian cities and names).
 - *Faker* — locale-aware names, addresses, companies.
 - *SynthDoG / FUNSD / CORD / DocILE* — conventions for synthetic document rendering and for
   key-value and line-item label formats that existing tooling already reads.
+
+---
+
+## 2a. Hugging Face survey: comparison and modelling sources
+
+Searched the Hub with the `hf` CLI on 2026-12-03: 75 queries, 645 distinct datasets, 28
+dataset cards read. **This is a card-level survey; no dataset rows were downloaded or
+inspected**, so sizes, contents and licences below are as the cards state them and need
+checking before anything is used.
+
+**Finding: nothing on the Hub does what this suite is for.** No dataset offers labeled
+claim documents across lines of business with determination labels, graded quality and a
+fixed extraction schema. Most "insurance claims" datasets are tables for fraud or pricing
+models, not documents. The US market in particular is thin: the best document corpora are
+European or Latin American.
+
+**Closest comparators**
+
+| Dataset | What it is | Licence (per card) | Use for us |
+|---|---|---|---|
+| `NikolaiSachok/strata-insurance-corpus` | 1,311 synthetic P&C documents for one fictional Eurozone insurer: declarations, FNOLs, adjuster reports, estimates, settlement and denial letters, scan-only police reports; built by a seeded generator with truth by construction | CC BY 4.0, generator MIT | Closest in method. Comparison set for auto/property; design reference (below) |
+| `gratex/GNOTHEIA-synthetic-insurance-dataset-v2` | 2,305 household/building claim contexts, 11 document types (FNOL, site inspection, invoices, police confirmation …), rules-first generation | Apache 2.0 | v1 is already the mailroom's property source. v2 is the natural multi-document claim-file comparator |
+| `agustinrojas/insurance-inbox-docs` | 530 insurer-mailbox documents in 13 types, half English; workers' comp accident reports, medical notes, invoices; rendered as digital, phone photo, bad photo and illegible | CC BY 4.0 | Workers' comp comparator; its quality ladder, including an explicit *illegible* grade, matches our noise principle |
+| `Gritworks/synthetic-health-insurance-claims-ocr-sample` | One health claim case as CMS-1500, itemised invoice, EOB, patient statement; each as a clean and a degraded PDF with expected values and boxes | CC BY 4.0 (small preview) | Health-form comparator; clean/degraded pairing |
+| `Symage/synthetic-us-forms-preview`, `Symage/coherent-forms-1040-cms1500-i9` | Synthetic US forms including CMS-1500, word boxes and key-value links; one identity carried across several forms | CC BY 4.0 / "other" | CMS-1500 layout and label reference |
+| `hyperbots-inc/synthetic-fax-forms`, `-handwritten-forms`, `-stamped-documents` | 100 pages each: fax degradation, handwriting, stamps over values; checkbox mark styles and initials over print labeled; noise parameters stored per page | CC BY 4.0 | Stress sets for the image modality; model for how to record noise |
+| `hmnshudhmn24/noisy-medical-document-images-ocr` | 1,000 degraded hospital bills and discharge summaries with field truth | not stated | Supporting-document comparator for health |
+| `Voxel51/form_understanding_in_noisy_scanned_documents_plus` | 1,026 **real** noisy scanned forms (FUNSD+) | not stated | The only real-scan source found; calibration of image noise |
+
+**Calibration and rule sources (not documents)**
+
+| Dataset | Use |
+|---|---|
+| FEMA NFIP redacted claims (`claritystorm/fema-nfip-flood-insurance-claims` is a 1,000-row sample; the FEMA source is free) | Real distributions of flood loss causes, amounts and payment status for the property world model |
+| `referencesource/insurance-claim-handling-deadlines` | State deadlines to acknowledge, decide and pay: basis for timely-notice and timeliness rules |
+| `mteb/InsurancePolicyInterpretationLegalBenchClassification`, `botmartzai/cgl-insurance-exclusion-bench` | Coverage and exclusion reasoning cases: source of realistic denial grounds for liability |
+| `Vezano/medical-billing-appeals-synthetic` | Denial reason and appeal pairs for health |
+| `feihuangfh/INSURBIAS`, `bdr-ai-org/insurance-motor-claims-decision-v1` | Already mailroom sources for auto; kept as the auto baseline |
+
+**Excluded:** non-commercial licences (`lainmn/AgentDS-Insurance`,
+`quailrobot/*`, `SoniciumQuantumLab/*`), tabular fraud and pricing sets, non-English
+document sets, and card-less uploads that could not be assessed (`catochris/ub04-v1`,
+`panchsan123/insurance-claims`, `Cleanlab/insurance-claims-extraction`).
+
+**What the survey changes in this plan**
+
+1. *External comparator suite.* A small adapter maps the comparators above onto the
+   mailroom row format. The frozen sandbox is run on them alongside our set. If our
+   documents score far above or below comparable external ones at the same quality grade,
+   our difficulty is miscalibrated. This is the realism check that needs no private mail.
+2. *Paired releases.* Every claim is released at every quality grade from the same world,
+   so a score drop is attributable to noise alone (as Gritworks and hyperbots do).
+3. *Noise is recorded as parameters,* not just a tier name: per document, the exact skew,
+   resolution, speckle, mark style and so on that were applied.
+4. *Scan-only facts.* Some facts appear only in a degraded attachment and nowhere in a
+   clean document, checked by a leak guard (from Strata), so recovery under noise is
+   genuinely tested.
+5. *Marks are labels.* Checkbox state, initials over print, stamps over values and
+   signatures are labeled objects, because they decide what a form means and are what
+   extractors most often drop.
+6. *An explicit illegible grade* with a routing expectation, not just a low score.
+7. *Use GNOTHEIA v2* as the model for multi-document property claim files rather than
+   designing that shape from scratch.
+
+Nothing found changes the approach, the schema or the build order.
 
 ---
 
@@ -408,10 +474,35 @@ tiers are built before any image work:
 | T3 | OCR-like: character confusions (0/O, 1/l, 5/S), dropped or merged spaces, broken hyphenation |
 | T4 | Heavy: fax header lines, missing lines, garbled fields |
 
-After any text or image degradation the verbatim contract is re-checked field by field. A
-value that still appears verbatim stays `populated`. A value that no longer does is handled
-by an explicit, recorded policy — never silently left as a wrong label (question 3 decides
-the default: keep the clean value and tag the row as noisy, or drop the field from scoring).
+**Noise principle (decided).** Noise never changes the truth of the claim. It changes the
+*quality, completeness and extractability* of the information in the document, the way
+real submitted mail is degraded by human error, technical failure or the sender simply not
+knowing what is needed. The world model stays exact; each document records what it still
+supports.
+
+| Cause | Examples | What it does to the document |
+|---|---|---|
+| Human error | Field left blank, value in the wrong box, typo or transposed digits, wrong date written, unsigned, crossed-out corrections, contradictory entries, illegible handwriting | Information missing, wrong on the page, or ambiguous |
+| Technical | Scan skew and speckle, fax compression, OCR confusions, cut-off or missing pages, truncated export, broken encoding, duplicated pages | Information present but degraded or lost |
+| Unawareness | Wrong form for the line, required attachment not sent, policy number not known ("see card"), narrative letter instead of a form, lay wording, loss date confused with report date, sent to the wrong insurer | Information never supplied, or supplied in a non-standard place |
+
+Every field in every document carries an **extractability** status with its cause:
+
+| Status | Meaning | Scored label |
+|---|---|---|
+| `clear` | Stated and readable | the value |
+| `degraded` | Stated; readable with effort | the value |
+| `misstated` | The page says something other than the truth | what the page says; the true value and the conflict are kept in the sidecar |
+| `ambiguous` | Two readings are both defensible | unscored for that row; flagged for review |
+| `unreadable` | Was stated; destroyed by capture | unscored for that row; flagged for review |
+| `absent` | Never supplied | `null` / `[]`, presence `schema_documented_absence` |
+
+Each document also gets an overall **quality**, **completeness** and **extractability**
+grade computed from its fields, and those grades drive the evaluation contract: a document
+below the completeness or extractability threshold sets `review_expected` with the reason.
+A pipeline is therefore credited for extracting what is there, for leaving empty what is
+not, and for sending to review what cannot be trusted — and never penalised for failing to
+read what no reader could.
 
 For the image modality, **quality tiers** bundle layer 3 into named presets, and the text
 shipped with an image is produced by actually running OCR on it:
@@ -591,11 +682,8 @@ Question 1 of revision 1 (what the pipeline consumes) is answered by section 3.
 Questions 1 and 2 of revision 2 (where rows go, subclasses for new lines) are decided in
 section 10a.
 
-3. **Label convention under noise.** When the document prints a date as `3/14/26`, or OCR
-   noise breaks a claim number, should the label hold the clean value (tests recovery) or
-   follow the page (keeps the verbatim contract strict)? My default: ids and names follow
-   the page, dates and money hold the normalised value, and a field destroyed by noise is
-   dropped from scoring for that row.
+Question 3 of revision 2 (labels under noise) is decided in section 9.
+
 4. **Market.** US forms are assumed. Which markets matter?
 5. **Form licences.** Does the organisation hold licences for the copyrighted form
    families, and will generated data stay internal or be published like mailroom-dataset?
