@@ -24,7 +24,6 @@ import os
 from pathlib import Path
 
 import pytest
-
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.generate import generate
@@ -143,9 +142,8 @@ def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):
 def test_claim_packages_score_perfectly_under_dojo(profile, tmp_path):
     """A whole claim package, read at once, is scored like a document: its ground truth fed back
     scores 1.0, and on the core v4 schema every core field is valued and scored."""
-    from mailroom_dojo.field_scoring import score_extraction
-
     from icm.export.mailroom import decode_gt_fields
+    from mailroom_dojo.field_scoring import score_extraction
 
     schemas = pytest.importorskip("mailroom_labels.extraction_schema", reason="mailroom-labels not installed")
     lineages = schemas.load_lineages(SCHEMAS)
@@ -172,10 +170,9 @@ def test_claim_packages_score_perfectly_under_dojo(profile, tmp_path):
 def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles, file_defect_rate):
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
     hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
+    from icm.export.hub import export_hub
     from mailroom_labels.profile import load_profile
     from mailroom_labels.snapshot import load_snapshot
-
-    from icm.export.hub import export_hub
 
     data, layout = tmp_path / "data", tmp_path / "hub-layout"
     write_dataset(GenConfig(n_claims=60, seed=11, lob_weights=ALL_LINES, file_defect_rate=file_defect_rate), data)
@@ -232,9 +229,8 @@ def heavy(tmp_path_factory):
 def test_degraded_text_still_scores_the_true_value_perfectly(profile, heavy, prefix):
     """At T4 the truth fed back scores 1.0 and dojo's audit still finds every scored value in
     the damaged text: degraded values are scored as their true value, unreadable ones not at all."""
-    from mailroom_dojo.field_scoring import score_extraction
-
     from icm.export.mailroom import decode_gt_fields
+    from mailroom_dojo.field_scoring import score_extraction
 
     text = {r["filename"]: r["doc_text"] for r in map(json.loads, (heavy / f"{prefix}default.jsonl").read_text().splitlines())}
     unscored = 0
@@ -253,10 +249,9 @@ def test_degraded_text_still_scores_the_true_value_perfectly(profile, heavy, pre
 def test_unreadable_fields_import_as_unlabelled(tmp_path, heavy):
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
     hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
+    from icm.export.hub import export_hub
     from mailroom_labels.profile import load_profile
     from mailroom_labels.snapshot import load_snapshot
-
-    from icm.export.hub import export_hub
 
     layout = tmp_path / "hub-layout"
     export_hub(heavy, layout)
@@ -282,9 +277,8 @@ def test_unreadable_fields_import_as_unlabelled(tmp_path, heavy):
 def test_file_defects_score_perfectly_under_dojo(profile, tmp_path):
     """Conflicting, stray and duplicate attachments: each labelled as its page states it, so the
     ground truth fed back still scores 1.0, packages included."""
-    from mailroom_dojo.field_scoring import score_extraction
-
     from icm.export.mailroom import decode_gt_fields
+    from mailroom_dojo.field_scoring import score_extraction
 
     write_dataset(GenConfig(n_claims=60, seed=23, lob_weights=ALL_LINES, file_defect_rate=0.8), tmp_path)
     for prefix in ("", "bundles_"):
@@ -306,12 +300,11 @@ def test_experiment_sets_import_into_dojo(tmp_path, bundles):
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
     hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
     dojo_splits = pytest.importorskip("mailroom_labels.splits", reason="mailroom-labels not installed")
+    from icm import splits
+    from icm.export.hub import export_hub
     from mailroom_labels.models import CorpusEntry
     from mailroom_labels.profile import load_profile
     from mailroom_labels.snapshot import load_snapshot
-
-    from icm import splits
-    from icm.export.hub import export_hub
 
     data, layout = tmp_path / "data", tmp_path / "hub-layout"
     cfg = GenConfig(n_claims=40, seed=13, lob_weights=ALL_LINES, splits=splits.SplitConfig(split_id="icm-v1"))
@@ -382,10 +375,9 @@ def test_dfe_expectations_score_perfectly_under_dojo(tmp_path):
     ``attachment`` class added (the handoff's request), and every expected answer scores 1.0
     with every key fact found verbatim by dojo's audit."""
     dojo_profile = pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
-    from mailroom_dojo.field_scoring import score_extraction
-
     from icm.classes import attachment as spec
     from icm.export.dfe import scored_fields
+    from mailroom_dojo.field_scoring import score_extraction
 
     scoring = _yaml(CLIENT / "scoring.yaml")
     assert "attachment" not in {c["key"] for c in scoring["classes"]}, "registered upstream: copy dojo's class"
@@ -423,7 +415,6 @@ def test_dfe_expectations_score_perfectly_under_dojo(tmp_path):
 def _with_proposed_classes(tmp_path):
     """dojo's scoring profile with the proposed ``other/core.v1`` added (the handoff's request)."""
     import yaml
-
     from icm.classes.registry import OTHER
 
     scoring = _yaml(CLIENT / "scoring.yaml")
@@ -442,11 +433,10 @@ def _with_proposed_classes(tmp_path):
 
 def test_other_bin_scores_perfectly_under_dojo(tmp_path):
     pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
-    from mailroom_dojo.field_scoring import score_extraction
-
     from icm.classes import spec_for
     from icm.config import OtherMailConfig
     from icm.export.mail import decode_fields
+    from mailroom_dojo.field_scoring import score_extraction
 
     profile = _with_proposed_classes(tmp_path)
     data = tmp_path / "data"
@@ -473,12 +463,11 @@ def test_foreign_documents_and_panning_seeds_score_perfectly_under_dojo(tmp_path
     wherever they arrive, scored 1.0 on the profile with the proposed class, and imported with
     nothing refused."""
     pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
-    from mailroom_dojo.field_scoring import score_extraction
-
     from icm.classes.registry import OTHER
     from icm.config import CorrespondenceMailConfig
     from icm.export.hub import export_hub
     from icm.export.mail import decode_fields
+    from mailroom_dojo.field_scoring import score_extraction
 
     profile = _with_proposed_classes(tmp_path)
     data = tmp_path / "data"
@@ -518,13 +507,12 @@ def test_other_bin_imports_into_dojo_with_its_split(tmp_path):
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
     hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
     dojo_splits = pytest.importorskip("mailroom_labels.splits", reason="mailroom-labels not installed")
-    from mailroom_labels.models import CorpusEntry
-    from mailroom_labels.profile import load_profile
-    from mailroom_labels.snapshot import load_snapshot
-
     from icm import splits
     from icm.config import OtherMailConfig
     from icm.export.hub import export_hub
+    from mailroom_labels.models import CorpusEntry
+    from mailroom_labels.profile import load_profile
+    from mailroom_labels.snapshot import load_snapshot
 
     data, layout = tmp_path / "data", tmp_path / "hub-layout"
     write_dataset(GenConfig(n_claims=20, seed=31, lob_weights=ALL_LINES, other_mail=OtherMailConfig(n_matters=60),
@@ -560,11 +548,10 @@ def test_correspondence_scores_perfectly_on_dojos_profile_and_schemas(profile, t
     """Every correspondence subclass, scored on dojo's real ``correspondence`` class (no proposed
     profile): the ground truth fed back scores 1.0 with every value verified in the text, both
     on the full class and on the subclass's effective schema (core v3)."""
-    from mailroom_dojo.field_scoring import score_extraction
-
     from icm.classes.registry import CORRESPONDENCE
     from icm.config import CorrespondenceMailConfig
     from icm.export.mail import decode_fields
+    from mailroom_dojo.field_scoring import score_extraction
 
     schemas = pytest.importorskip("mailroom_labels.extraction_schema", reason="mailroom-labels not installed")
     lineages = schemas.load_lineages(SCHEMAS)
@@ -598,13 +585,12 @@ def test_correspondence_imports_into_dojo_with_its_split(tmp_path):
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
     hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
     dojo_splits = pytest.importorskip("mailroom_labels.splits", reason="mailroom-labels not installed")
-    from mailroom_labels.models import CorpusEntry
-    from mailroom_labels.profile import load_profile
-    from mailroom_labels.snapshot import load_snapshot
-
     from icm import splits
     from icm.config import CorrespondenceMailConfig
     from icm.export.hub import export_hub
+    from mailroom_labels.models import CorpusEntry
+    from mailroom_labels.profile import load_profile
+    from mailroom_labels.snapshot import load_snapshot
 
     data, layout = tmp_path / "data", tmp_path / "hub-layout"
     write_dataset(GenConfig(n_claims=20, seed=43, lob_weights=ALL_LINES,

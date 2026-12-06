@@ -10,7 +10,6 @@ are the only things the PDF adds, and none of them is text.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Union
 
 
 @dataclass(frozen=True)
@@ -32,7 +31,7 @@ def T(text: str) -> Run:
 Runs = list[Run]
 
 
-def _runs(value: "str | Run | list[str | Run]") -> Runs:
+def _runs(value: str | Run | list[str | Run]) -> Runs:
     if isinstance(value, str):
         return [Run(value)]
     if isinstance(value, Run):
@@ -76,12 +75,12 @@ class Section:
     """A heading line (printed exactly as ``heading``) followed by its blocks."""
 
     heading: str
-    blocks: list["Block"] = field(default_factory=list)
+    blocks: list[Block] = field(default_factory=list)
     #: "fields" (a form grid), "table" (item rows), "list", "text"
     kind: str = "text"
 
 
-Block = Union[Line, Blank, KV, Bullet, Section]
+Block = Line | Blank | KV | Bullet | Section
 
 
 @dataclass
@@ -100,15 +99,15 @@ class Doc:
     entities: dict = field(default_factory=dict)
 
     # Builder helpers, so templates read top to bottom like the page.
-    def line(self, value: "str | Run | Runs" = "", role: str = "body") -> "Doc":
+    def line(self, value: str | Run | Runs = "", role: str = "body") -> Doc:
         self.blocks.append(Line(_runs(value), role) if value != "" else Blank())
         return self
 
-    def blank(self) -> "Doc":
+    def blank(self) -> Doc:
         self.blocks.append(Blank())
         return self
 
-    def kv(self, label: str, value: "str | Run | Runs", hint: str = "") -> "Doc":
+    def kv(self, label: str, value: str | Run | Runs, hint: str = "") -> Doc:
         self.blocks.append(KV(label, _runs(value), hint=hint))
         return self
 
@@ -118,13 +117,13 @@ class Doc:
         return section
 
 
-def kv(label: str, value: "str | Run | Runs", indent: str = "", hint: str = "") -> KV:
+def kv(label: str, value: str | Run | Runs, indent: str = "", hint: str = "") -> KV:
     return KV(label, _runs(value), indent=indent, hint=hint)
 
 
-def bullet(value: "str | Run | Runs", prefix: str = "  - ") -> Bullet:
+def bullet(value: str | Run | Runs, prefix: str = "  - ") -> Bullet:
     return Bullet(_runs(value), prefix)
 
 
-def line(value: "str | Run | Runs", role: str = "body") -> Line:
+def line(value: str | Run | Runs, role: str = "body") -> Line:
     return Line(_runs(value), role)

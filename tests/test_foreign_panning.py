@@ -10,8 +10,6 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm import splits
 from icm.audit.contract import audit
 from icm.classes.registry import OTHER
@@ -26,6 +24,7 @@ from icm.mail.correspondence import (
     generate_correspondence,
 )
 from icm.mail.other import HELDOUT_ONLY
+from pydantic import ValidationError
 
 from .conftest import LOBS
 

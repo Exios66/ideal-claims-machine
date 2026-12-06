@@ -10,18 +10,17 @@ import shutil
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.generate import generate_claim
 from icm.noise import image
 from icm.noise.text import EMPTY_CAUSE, relabel
+from pydantic import ValidationError
 
 playwright = pytest.importorskip("playwright.sync_api", reason="the render extra is not installed")
 
-from .test_render import _browser_available  # noqa: E402
+from .test_render import _browser_available
 
 pytestmark = [
     pytest.mark.skipif(not _browser_available(), reason="no Chromium for Playwright"),
@@ -116,11 +115,10 @@ def test_manifest_records_the_ocr_engine(scans):
 
 def test_scanned_truth_scores_perfectly_under_dojo(scans):
     pytest.importorskip("mailroom_dojo.field_scoring", reason="mailroom-dojo not installed")
-    from mailroom_dojo.field_scoring import score_extraction
-    from mailroom_dojo.profile import load_scoring_profile
-
     from icm.export.mailroom import decode_gt_fields
     from icm.schema import contract
+    from mailroom_dojo.field_scoring import score_extraction
+    from mailroom_dojo.profile import load_scoring_profile
 
     from .test_mailroom_dojo import CLIENT
 

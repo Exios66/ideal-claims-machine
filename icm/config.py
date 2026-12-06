@@ -14,7 +14,6 @@ from .splits import SplitConfig
 from .world.reference import LINES
 from .world.sampler import MAX_CLAIMS
 
-
 #: The ``other`` bin's default mix: invoices the largest share (scope doc, stack 12).
 DEFAULT_OTHER_KINDS = {"invoice": 6.0, "receipt": 1.5, "account_statement": 1.5, "purchase_order": 1.0,
                        "shipping_notice": 1.0, "marketing": 1.5, "newsletter": 1.0, "spam": 1.5, "phishing": 1.0,
@@ -200,7 +199,7 @@ class GenConfig(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _grade_and_renditions(self) -> "GenConfig":
+    def _grade_and_renditions(self) -> GenConfig:
         if self.fill_noise_rate and "pdf" not in self.renditions:
             raise ValueError("fill_noise_rate draws on the PDF and page images: add the pdf rendition")
         if self.image_grade != "Q1" and (self.renditions != ["text", "pdf", "png"] or self.text_grade != "T0"):

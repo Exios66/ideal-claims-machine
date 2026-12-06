@@ -6,8 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm.audit.contract import audit
 from icm.config import GenConfig, load_config
 from icm.export.mailroom import write_dataset
@@ -16,6 +14,7 @@ from icm.packet.plan import reached_amount_review
 from icm.schema import contract
 from icm.templates import library
 from icm.world import reference as ref
+from pydantic import ValidationError
 
 from .conftest import LOBS
 
@@ -36,7 +35,7 @@ def test_every_file_opens_with_the_claim_and_ends_with_the_determination(claims)
         assert roles[-1] == "determination_letter"
         assert roles[0] in ("cover_letter", "claim_form")
         assert roles.index("claim_form") <= 1
-        assert len(set(d.doc_kind for d in gen.documents)) == len(gen.documents), "a kind appears twice"
+        assert len({d.doc_kind for d in gen.documents}) == len(gen.documents), "a kind appears twice"
 
 
 def test_an_attachment_not_received_is_never_in_the_file(claims):

@@ -5,7 +5,6 @@ from datetime import date
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
 from icm.rng import substream
 from icm.rules.engine import FRAUD_REFER_THRESHOLD, decide, fraud_score
 from icm.rules.rederive import rederive

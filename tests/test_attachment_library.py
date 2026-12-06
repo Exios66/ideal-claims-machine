@@ -4,10 +4,8 @@ it prints, carries its own entities in the sidecar, and never changes the claim.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset

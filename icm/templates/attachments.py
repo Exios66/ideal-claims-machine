@@ -9,7 +9,7 @@ their layouts are our own: no real seal, badge or form number (spec section 12).
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from ..render.layout import Doc, F, kv, line
 from ..render.text import label_document, money
@@ -183,7 +183,7 @@ def receipts(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLabel] 
 
 
 #: The phase 3 core set. ``icm.templates.library.ALL`` adds the rest of the library.
-TEMPLATES: dict[str, Callable[[Claim, Attachment], "tuple[Doc, DocumentLabel] | None"]] = {
+TEMPLATES: dict[str, Callable[[Claim, Attachment], tuple[Doc, DocumentLabel] | None]] = {
     "police_report": police_report,
     "medical_bill": medical_bill,
     "repair_estimate": repair_estimate,

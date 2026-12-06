@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
@@ -19,7 +18,7 @@ def _browser_available() -> bool:
         with playwright.sync_playwright() as p:
             p.chromium.launch().close()
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - any failure to launch means there is no usable browser
         return False
 
 
@@ -166,7 +165,7 @@ def test_renderer_stops_playwright_when_the_browser_fails_to_start(monkeypatch):
     stopped = []
 
     class Driver:
-        class chromium:  # noqa: N801 - mirrors the Playwright attribute
+        class chromium:
             @staticmethod
             def launch():
                 raise RuntimeError("no browser")
@@ -179,9 +178,8 @@ def test_renderer_stops_playwright_when_the_browser_fails_to_start(monkeypatch):
             return Driver()
 
     monkeypatch.setattr(playwright, "sync_playwright", lambda: Factory())
-    with pytest.raises(RuntimeError, match="no browser"):
-        with to_pdf.PdfRenderer():
-            pass
+    with pytest.raises(RuntimeError, match="no browser"), to_pdf.PdfRenderer():
+        pass
     assert stopped == [True]
 
 

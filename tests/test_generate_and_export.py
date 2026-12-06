@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from icm.audit.contract import audit
 from icm.cli import main
 from icm.config import GenConfig, load_config

@@ -63,7 +63,7 @@ class ClaimExtraction(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _determination_matches_reasons(self, info: ValidationInfo) -> "ClaimExtraction":
+    def _determination_matches_reasons(self, info: ValidationInfo) -> ClaimExtraction:
         # Fields a label leaves unscored (text noise made them unreadable) cannot be checked
         # against each other: validate with context={"unscored": [...]}.
         unscored = set((info.context or {}).get("unscored", ()))
