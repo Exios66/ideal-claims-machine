@@ -13,17 +13,19 @@ The full design and build plan is in
 
 ## Status
 
-Phases 0–2 of the plan are built:
+Phases 0–2 of the plan are built, and phase 3 is built except the health lines:
 
 | Built | Not yet built |
 |---|---|
-| Seeded, reproducible generation and a CLI | PDF and page-image rendering (phase 3) |
-| The mailroom's 17-field claim schema, validated on export | Attachments as documents of their own (phases 3 and 5) |
-| Claim world for auto, property and liability | Workers' comp, life and health lines |
-| Rule engine with reason codes, checked by an independent re-derivation | Noise and quality grades (phase 4) |
-| 11 registered defect kinds, each producing a known outcome | Standard form layouts (phase 6) |
-| Two clean-text documents per claim: notice of loss, determination letter | The Hugging Face release and the mailroom-dojo module |
-| Export in the mailroom row format, plus an audit of the written files | |
+| Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
+| The mailroom's 17-field claim schema, checked against mailroom-dojo | Noise and quality grades, OCR text (phase 4) |
+| Claim worlds for auto, property, liability, workers' comp, life and travel | The full attachment library and cross-document defects (phase 5) |
+| Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
+| 11 registered defect kinds, each producing a known outcome | |
+| Claim files: claim form, attachments, adjuster's report, letters | |
+| Every document as text, PDF and page images, labelled by construction | |
+| Coverage per axis, with required values that fail a run when empty | |
+| Export in the mailroom row format and the Hub layout, plus an audit | |
 
 ## Quick start
 
@@ -47,7 +49,34 @@ always produces the same bytes, and claim number 17 is the same claim in a run o
 | `extended.jsonl` | Per field: value, extractability status and the character spans where it is printed |
 | `claims.jsonl` | The full claim world and the rule decision with its check trace |
 | `defects.jsonl` | Every injected defect and the outcome it must produce |
-| `manifest.json` | Config, versions, file hashes, split counts, coverage matrix |
+| `manifest.json` | Config, versions, file hashes, split counts, label completeness, coverage per axis |
+| `renditions.jsonl`, `pdf/`, `pages/` | With `renditions: [text, pdf, png]`: each document's PDF and page images, with hashes |
+
+## Claim files
+
+Each claim is a file of related documents sharing a `matter_id`, in the order they arrive:
+
+| Document | `group_role` | `intent` |
+|---|---|---|
+| Cover letter from the claimant (half of claims) | `cover_letter` | `claim_filing` |
+| Notice of loss; employer's first report of injury (workers' comp); claimant's statement (life) | `claim_form` | `claim_filing` |
+| Police report, itemised medical bill, repair or contractor estimate, receipts, when the claim calls for them and they were received | the attachment kind | `other` |
+| Adjuster's report, on most claims that reached the amount review | `adjuster_report` | `loss_report` |
+| Reservation of rights, on claims held for investigation | `reservation_of_rights` | `coverage_determination` |
+| Determination letter | `determination_letter` | `coverage_determination` |
+
+Every document is labelled with only what it prints. An attachment never labels the policy
+number or an amount claimed (an estimate states costs, not a claim); only letters label a
+determination. Documents that speak for the claim value all seven core v4 fields.
+
+## Renditions and the gallery
+
+With the `render` extra (`pip install -e ".[render]"`, then `playwright install chromium`),
+`renditions: [text, pdf, png]` renders each document from the same layout as its text: the PDF
+states exactly the words of `doc_text`, in order, and every page carries a "synthetic test
+document" margin band drawn as an image, never as text. `icm gallery <dataset> --out <dir>`
+builds a browsable view of the claim files beside their routing and labels (`--pdfs` adds the
+PDFs and a contact sheet).
 
 ## Config
 
@@ -59,7 +88,14 @@ n_claims: 60
 lob_weights: {auto: 1, property: 1, liability: 1}
 defect_rate: 0.6          # share of claims given one defect
 defect_weights: {}        # e.g. {late_notice: 3, over_limit: 1}; empty = all kinds equally
+renditions: [text]        # add pdf and png for rendered documents
+require_coverage: {}      # e.g. {intent: [loss_report], line: [life]}; the run fails if one is missing
 ```
+
+Lines: `auto`, `property`, `liability`, `workers_comp`, `life`, `travel` (`claim_type` `other`).
+Coverage axes for `require_coverage`: `line`, `claim_type`, `subclass`,
+`coverage_determination`, `intent`, `group_role`, `doc_kind`, `defect`. `configs/phase3.yaml`
+requires every line, determination, intent and document role.
 
 Defect kinds: `loss_before_inception`, `loss_after_expiration`,
 `policy_cancelled_before_loss`, `duplicate_claim`, `excluded_peril`, `late_notice`,
@@ -68,8 +104,10 @@ Defect kinds: `loss_before_inception`, `loss_after_expiration`,
 
 ## Tests
 
-`pytest` covers world invariants, each defect breaking exactly its rule, agreement of the
-two derivations over 10,000 claims, byte-for-byte determinism, and the export contract.
+`pytest` covers world invariants and each defect breaking exactly its rule on every line,
+agreement of the two derivations over 10,000 claims, byte-for-byte determinism, the export
+contract, the packet planner's rules and the labels on every document kind, coverage, and (with
+the `render` extra) the PDF and page-image renditions.
 
 ### Checked against mailroom-dojo
 

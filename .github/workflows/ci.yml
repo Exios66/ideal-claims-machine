@@ -49,6 +49,12 @@ jobs:
           icm export-hub out/a --out out/hub-a
           icm export-hub out/b --out out/hub-b
           diff -r out/hub-a out/hub-b
+      - name: Phase 3 set reaches every required coverage value, deterministically
+        run: |
+          icm generate --config configs/phase3.yaml --out out/p3-a
+          icm generate --config configs/phase3.yaml --out out/p3-b
+          diff -r out/p3-a out/p3-b
+          icm audit out/p3-a
 
   render:
     # PDF and page-image renditions: one Python version, Chromium pinned by the render extra.
