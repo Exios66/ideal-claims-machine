@@ -80,6 +80,17 @@ def test_audit_catches_a_pdf_that_says_something_else(rendered, tmp_path):
     assert len(findings) == 2
 
 
+def test_audit_reports_a_missing_pdf_instead_of_raising(rendered, tmp_path):
+    import shutil
+
+    copy = tmp_path / "copy"
+    shutil.copytree(rendered, copy)
+    record = _records(copy)[0]
+    (copy / record["pdf"]["path"]).unlink()
+    findings = audit(copy)
+    assert f"{record['filename']}: pdf is missing" in findings
+
+
 def test_audit_catches_words_in_another_order(rendered, tmp_path):
     """The same words in a different order are a different document."""
     import shutil
