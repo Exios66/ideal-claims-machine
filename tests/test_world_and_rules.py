@@ -120,3 +120,14 @@ def test_claim_serials_never_wrap():
 
     with pytest.raises(ValueError, match="serial range"):
         sample_claim(substream(1, "claim", MAX_CLAIMS), MAX_CLAIMS, "auto", date(2026, 12, 1))
+
+
+def test_a_duplicate_claim_number_changes_only_the_serial():
+    import random
+
+    claim = clean(5, 3, "auto")
+    for number in ("HL-2026-0102026", "OQ2026102026", "2026-AU-102026"):
+        claim.claim_number = number
+        defects.duplicate_claim(claim, random.Random(0))
+        assert claim.duplicate_of[:-4] == number[:-4], number
+        assert claim.duplicate_of != number

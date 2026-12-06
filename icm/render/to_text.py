@@ -21,8 +21,11 @@ def _block(b: TextBuilder, block: Block) -> None:
         _runs(b, block.runs)
         b.line()
     elif isinstance(block, KV):
+        start = b.length + len(block.indent)
         b.add(f"{block.indent}{block.label}: ")
         _runs(b, block.runs)
+        if block.field:
+            b.span_from(block.field, start)
         b.line()
     elif isinstance(block, Bullet):
         b.add(block.prefix)
