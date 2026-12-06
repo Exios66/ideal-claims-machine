@@ -115,6 +115,24 @@ should route to (a cover letter as `correspondence`, for example). Only `expecte
 changes on the generator's side. Dojo's core v4 scoring already handles a row that values only
 some core fields: it scores the fields that are valued.
 
+### 7. Claim packages as an input unit
+
+Each claim is also written as two packages, each one row read at once:
+- `claim_submission`: the claimant's envelope;
+- `claim_file`: the whole file.
+
+A package's text is every document's text in order, separated by form feeds, and its labels are
+the claim's fields as the package states them. `icm export-hub --bundles` writes them as their
+own Hub layout. Dojo's importer reads that layout with nothing refused, and its scorer gives the
+ground truth 1.0 on the profile and on core v4 (`tests/test_mailroom_dojo.py`).
+
+The ask: decide whether dojo scores packages as their own dataset revision (the generator's
+recommendation, so a package never pools with the documents it repeats), and whether they need
+a `group_role` or document class of their own.
+
+All files of a claim share one split. The `md5(filename)` rule is unchanged; filenames are chosen
+so that every file of a matter lands in the matter's split. Dojo needs no change for this.
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the
