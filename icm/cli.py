@@ -19,13 +19,16 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--out", required=True, help="output directory")
     gen.add_argument("--n-claims", type=int, help="override the config's n_claims")
     gen.add_argument("--seed", type=int, help="override the config's seed")
+    gen.add_argument("--renditions", help="override the config's renditions, e.g. text,pdf,png")
     aud = sub.add_parser("audit", help="check a generated dataset against the mailroom contract")
     aud.add_argument("dataset", help="dataset directory")
     args = parser.parse_args(argv)
 
     if args.command == "generate":
         cfg = load_config(args.config) if args.config else GenConfig()
-        overrides = {k: v for k, v in (("n_claims", args.n_claims), ("seed", args.seed)) if v is not None}
+        renditions = args.renditions.split(",") if args.renditions else None
+        overrides = {k: v for k, v in (("n_claims", args.n_claims), ("seed", args.seed),
+                                         ("renditions", renditions)) if v is not None}
         cfg = GenConfig.model_validate({**cfg.model_dump(), **overrides})
         manifest = write_dataset(cfg, args.out)
         print(json.dumps({"out": args.out, "files": {k: v["rows"] for k, v in manifest["files"].items()},

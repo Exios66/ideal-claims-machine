@@ -1,0 +1,97 @@
+"""Rendered PDFs and page images: they state exactly the words of doc_text, carry the synthetic
+marking as an image, use only the vendored fonts, record provenance, and are reproducible."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from icm.audit.contract import audit
+from icm.config import GenConfig
+from icm.export.mailroom import write_dataset
+
+playwright = pytest.importorskip("playwright.sync_api", reason="the render extra is not installed")
+
+
+def _browser_available() -> bool:
+    try:
+        with playwright.sync_playwright() as p:
+            p.chromium.launch().close()
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _browser_available(), reason="no Chromium for Playwright")
+
+CFG = GenConfig(n_claims=8, seed=11, defect_rate=0.7, renditions=["text", "pdf", "png"])
+
+
+@pytest.fixture(scope="module")
+def rendered(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("rendered")
+    write_dataset(CFG, out)
+    return out
+
+
+def _records(root: Path) -> list[dict]:
+    return [json.loads(line) for line in (root / "renditions.jsonl").read_text().splitlines()]
+
+
+def test_rendered_dataset_passes_the_audit(rendered):
+    assert audit(rendered) == []
+
+
+def test_every_document_has_a_pdf_and_page_images(rendered):
+    records = _records(rendered)
+    filenames = [json.loads(line)["filename"] for line in (rendered / "default.jsonl").read_text().splitlines()]
+    assert [r["filename"] for r in records] == filenames
+    assert all(r["pages"] and (rendered / r["pdf"]["path"]).stat().st_size > 0 for r in records)
+
+
+def test_marking_band_is_not_text(rendered):
+    from icm.render.to_pdf import pdf_text
+
+    for record in _records(rendered):
+        text = " ".join(pdf_text((rendered / record["pdf"]["path"]).read_bytes()))
+        assert "SYNTHETIC" not in text and "ideal-claims-machine" not in text
+
+
+def test_audit_catches_a_pdf_that_says_something_else(rendered, tmp_path):
+    import shutil
+
+    copy = tmp_path / "copy"
+    shutil.copytree(rendered, copy)
+    first, second = _records(copy)[:2]
+    # Swap two documents' PDFs and fix the recorded hashes, so only the content check can fail.
+    a, b = copy / first["pdf"]["path"], copy / second["pdf"]["path"]
+    data_a, data_b = a.read_bytes(), b.read_bytes()
+    a.write_bytes(data_b)
+    b.write_bytes(data_a)
+    lines = (copy / "renditions.jsonl").read_text().splitlines()
+    fixed = []
+    for line in lines:
+        record = json.loads(line)
+        record["pdf"]["sha256"] = hashlib.sha256((copy / record["pdf"]["path"]).read_bytes()).hexdigest()
+        fixed.append(json.dumps(record, ensure_ascii=False, sort_keys=True))
+    (copy / "renditions.jsonl").write_text("".join(f + "\n" for f in fixed))
+    findings = [f for f in audit(copy) if "does not state exactly the words" in f]
+    assert len(findings) == 2
+
+
+def test_pdf_metadata_is_pinned_and_states_provenance(rendered):
+    from pypdf import PdfReader
+
+    record = _records(rendered)[0]
+    meta = PdfReader(rendered / record["pdf"]["path"]).metadata
+    assert meta["/CreationDate"] == meta["/ModDate"] == "D:20261201000000Z"
+    assert "synthetic" in meta["/Keywords"] and "Not a real insurance claim" in meta["/Subject"]
+
+
+def test_same_config_same_pdf_and_png_bytes(rendered, tmp_path):
+    again = tmp_path / "again"
+    write_dataset(CFG, again)
+    for record in _records(rendered):
+        for rel in [record["pdf"]["path"], *(p["path"] for p in record["pages"])]:
+            assert (rendered / rel).read_bytes() == (again / rel).read_bytes(), rel

@@ -61,6 +61,12 @@ KNOWN_SUBCLASSES = ("auto", "carrier", "inpatient", "outpatient", "pde", "proper
 NEW_SUBCLASSES = ("liability",)
 
 PRESENCE_CODES = ("populated", "schema_documented_absence", "pending_annotation", "not_applicable")
+#: Presence codes that are a decided label. Every generated row uses only these on every scored
+#: field, so no generated document ever needs annotation: ``pending_annotation`` is never emitted.
+DECIDED_PRESENCE_CODES = ("populated", "schema_documented_absence", "not_applicable")
+#: Ground-truth columns every generated row fills, so routing is labelled as well as extraction.
+ROUTING_COLUMNS = ("expected", "expected_subclass", "expected_specialist", "expected_stage",
+                   "review_expected", "matter_id", "group_role", "split", "annotation_method")
 
 #: Our corpus key in ``source_corpus`` / ``annotation_source``.
 SOURCE_CORPUS = "Exios66/ideal-claims-machine"

@@ -1,0 +1,9 @@
+# Sample claim files for review: rendered as text, PDF and page images.
+# Used for the gallery, the committed samples/ folder and release assets.
+dataset_name: ideal-claims-samples
+seed: 20261206
+as_of_date: 2026-12-01
+n_claims: 24
+lob_weights: {auto: 1, property: 1, liability: 1}
+defect_rate: 0.7
+renditions: [text, pdf, png]
