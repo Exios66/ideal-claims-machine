@@ -314,9 +314,9 @@ so any stage can be rerun alone and stages can be developed independently.
 | 1 World model | config → claim worlds (JSON) | Internally consistent by construction |
 | 2 Scenario & validity | world → world + defects + derived outcome | Outcome is computed by rules, never sampled |
 | 3 Packet planner | world → list of documents with template choice | Required/optional/missing documents follow line-of-business rules |
-| 4 Render | document plan → clean text (and, later, clean PDF with boxes) + label record | Label is written by the same code that places the text; verbatim contract asserted here |
+| 4 Render | document plan → clean text (and, later, clean PDF with boxes) + label record | Label is written by the same code that places the text; the verbatim contract (section 3) is checked on the written dataset by `icm audit` |
 | 5 Fill noise | clean → "as filled" | Changes what the document says; label follows the as-printed value |
-| 6 Capture noise | as-filled → degraded text, or scanned image → OCR text | Verbatim contract re-checked; a field that no longer survives is re-coded, never left wrong |
+| 6 Capture noise | as-filled → degraded text, or scanned image → OCR text | `icm audit` re-checks the verbatim contract for `clear` fields and the spans of `degraded` ones; a field that no longer survives is re-coded, never left wrong |
 | 7 Export | label records → mailroom-dataset rows, claim packages, Hub parquet | Validated against the `insurance_claim` contract pinned from mailroom-dojo |
 | 8 Score & QA | dataset → coverage report and `icm audit`; pipeline runs → mailroom-dojo | The mailroom's own scorer is the scorer; this repo only audits the generator |
 
@@ -777,9 +777,10 @@ repository's master design, once this plan is approved.
 
 ## 11. Quality assurance of the generator itself
 
-- **Contract tests:** every emitted row validates against `InsuranceClaimExtraction`, the
-  empty-field contract and the scorer's registry; every `populated` scalar is found
-  verbatim in `doc_text`; determination and denial reasons are consistent.
+- **Contract tests:** every emitted row validates against `InsuranceClaimExtraction` and
+  the empty-field contract; the pinned field types are compared with mailroom-dojo's
+  profile when its checkout is present; the verbatim contract of section 3 holds
+  (`icm audit`); determination and denial reasons are consistent.
 - **Perfect-answer test:** feeding the ground truth back to mailroom-dojo's field scorers
   as a prediction must score 1.0 on every scored field, for documents and both package
   kinds (built: `tests/test_mailroom_dojo.py`). This catches labels the scorer cannot credit.
