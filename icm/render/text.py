@@ -10,7 +10,7 @@ this builder, and ``icm.render.to_html`` renders the same layout for the PDF.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..schema import contract
 from ..schema.labels import DocumentLabel, FieldLabel
@@ -70,6 +70,27 @@ def label_document(doc: "Doc", claim: Claim, role: str, values: dict) -> Documen
     from .to_text import render_text
 
     return _label(render_text(doc), claim, doc.doc_kind, role, values)
+
+
+def label_with_spec(doc: "Doc", spec: Any, owner_id: str, role: str, values: dict) -> DocumentLabel:
+    """Label ``doc`` against a class spec (``icm.classes.ClassSpec``) rather than the claim
+    schema: every field of the spec, valued as given, with the spans its runs printed."""
+    from .to_text import render_text
+
+    builder = render_text(doc)
+    fields: dict[str, FieldLabel] = {}
+    for name in spec.field_types:
+        value = values.get(name)
+        empty = value is None or value == []
+        fields[name] = FieldLabel(
+            value=[] if empty and name in spec.list_fields else value,
+            presence="schema_documented_absence" if empty else "populated",
+            status="absent" if empty else "clear",
+            spans=builder.spans.get(name, []),
+            as_printed=builder.printed.get(name, []),
+        )
+    return DocumentLabel(claim_id=owner_id, doc_kind=doc.doc_kind, group_role=role, doc_text=builder.text(),
+                         fields=fields)
 
 
 def _common_values(claim: Claim) -> dict:

@@ -359,10 +359,11 @@ def _dump(obj: Any) -> str:
 
 def config_record(cfg: GenConfig) -> dict[str, Any]:
     """The config as the manifest and the config hash record it. An optional block left unset
-    (``splits``) is omitted, so adding one never changes the record of a config without it."""
+    (``splits``, ``other_mail``) is omitted, so adding one never changes the record of a config without it."""
     record = cfg.model_dump(mode="json")
-    if record.get("splits") is None:
-        record.pop("splits", None)
+    for key in ("splits", "other_mail"):
+        if record.get(key) is None:
+            record.pop(key, None)
     return record
 
 
@@ -378,13 +379,9 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
                      renderer: Any, out: Path) -> list[dict[str, Any]]:
     """PDF and page images of each document; returns one ``renditions.jsonl`` record per document."""
     from ..render.skins import pick_skin
-    from ..render.to_pdf import PNG_DPI, normalize_pdf, pdf_pages_png
 
-    grade = cfg.image_grade
     records = []
     for position, (doc, label, row) in enumerate(zip(gen.layouts, gen.documents, rows)):
-        gt = row["ground_truth"]
-        stem = gt["filename"].removesuffix(".txt")
         skin = pick_skin(cfg.seed, doc.issuer or gen.claim.policy.carrier, gen.claim.index, doc.doc_kind,
                          heldout=splits.set_of(cfg, gen.claim.index) == splits.HELDOUT)
         fill = None
@@ -396,46 +393,59 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
             draw = substream(cfg.seed, "fill-noise", gen.claim.index, position)
             if label.group_role in SUBMISSION_ROLES and draw.random() < cfg.fill_noise_rate:
                 fill = fill_noise.plan(label.group_role, gen.claim.date_filed, draw)
-        pdf = normalize_pdf(renderer.render(doc, skin, fill), title=doc.title or doc.doc_kind,
-                            document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
-                            config_hash=config_hash(cfg))
-        pdf_path = Path("pdf") / f"{stem}.pdf"
-        (out / pdf_path).parent.mkdir(parents=True, exist_ok=True)
-        (out / pdf_path).write_bytes(pdf)
-        record: dict[str, Any] = {
-            "document_id": gt["document_id"], "filename": gt["filename"], "matter_id": gt["matter_id"],
-            "doc_kind": doc.doc_kind, "group_role": gt["group_role"], "title": doc.title or doc.doc_kind,
-            "skin": {k: getattr(skin, k) for k in skin.__dataclass_fields__},
-            "pdf": {"path": pdf_path.as_posix(), "sha256": _sha(pdf)}, "pages": [],
-        }
-        if fill is not None:
-            record["fill_noise"] = fill
-        if "png" in cfg.renditions and grade == "Q1":
-            for number, png in enumerate(pdf_pages_png(pdf, dpi=PNG_DPI), start=1):
-                path = Path("pages") / stem / grade / f"page-{number:03d}.png"
-                (out / path).parent.mkdir(parents=True, exist_ok=True)
-                (out / path).write_bytes(png)
-                record["pages"].append({"path": path.as_posix(), "grade": grade, "sha256": _sha(png)})
-        elif "png" in cfg.renditions:
-            # A scanned grade: degraded pages are shipped, and OCR of each (its band blanked) is the text.
-            from ..noise import image
-            from ..rng import substream
-
-            params = image.params_for(grade, substream(cfg.seed, "image-noise", grade, gen.claim.index, position))
-            read = []
-            for number, png in enumerate(pdf_pages_png(pdf, dpi=image.SCAN_DPI), start=1):
-                scan = image.degrade_page(png, params, number)
-                path = Path("pages") / stem / grade / f"page-{number:03d}.png"
-                (out / path).parent.mkdir(parents=True, exist_ok=True)
-                (out / path).write_bytes(scan)
-                record["pages"].append({"path": path.as_posix(), "grade": grade, "sha256": _sha(scan)})
-                read.append(image.ocr(image.degrade_page(png, params, number, blank_band=True)))
-            record["image_noise"] = params
-            # The PDF states the clean text; doc_text is what OCR read from the scan.
-            record["clean_text"] = label.doc_text
-            record["_ocr"] = "\n\n".join(read)
-        records.append(record)
+        records.append(render_document(cfg, out, renderer, doc, label, row["ground_truth"], skin, fill,
+                                       (gen.claim.index, position)))
     return records
+
+
+def render_document(cfg: GenConfig, out: Path, renderer: Any, doc: Any, label: DocumentLabel,
+                    gt: dict[str, Any], skin: Any, fill: dict[str, Any] | None,
+                    image_key: tuple[Any, ...]) -> dict[str, Any]:
+    """One document's PDF and page images (scanned and read by OCR at a scanned grade), and its
+    ``renditions.jsonl`` record. ``image_key`` names the document's scan-noise stream."""
+    from ..render.to_pdf import PNG_DPI, normalize_pdf, pdf_pages_png
+
+    grade = cfg.image_grade
+    stem = gt["filename"].removesuffix(".txt")
+    pdf = normalize_pdf(renderer.render(doc, skin, fill), title=doc.title or doc.doc_kind,
+                        document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
+                        config_hash=config_hash(cfg))
+    pdf_path = Path("pdf") / f"{stem}.pdf"
+    (out / pdf_path).parent.mkdir(parents=True, exist_ok=True)
+    (out / pdf_path).write_bytes(pdf)
+    record: dict[str, Any] = {
+        "document_id": gt["document_id"], "filename": gt["filename"], "matter_id": gt["matter_id"],
+        "doc_kind": doc.doc_kind, "group_role": gt["group_role"], "title": doc.title or doc.doc_kind,
+        "skin": {k: getattr(skin, k) for k in skin.__dataclass_fields__},
+        "pdf": {"path": pdf_path.as_posix(), "sha256": _sha(pdf)}, "pages": [],
+    }
+    if fill is not None:
+        record["fill_noise"] = fill
+    if "png" in cfg.renditions and grade == "Q1":
+        for number, png in enumerate(pdf_pages_png(pdf, dpi=PNG_DPI), start=1):
+            path = Path("pages") / stem / grade / f"page-{number:03d}.png"
+            (out / path).parent.mkdir(parents=True, exist_ok=True)
+            (out / path).write_bytes(png)
+            record["pages"].append({"path": path.as_posix(), "grade": grade, "sha256": _sha(png)})
+    elif "png" in cfg.renditions:
+        # A scanned grade: degraded pages are shipped, and OCR of each (its band blanked) is the text.
+        from ..noise import image
+        from ..rng import substream
+
+        params = image.params_for(grade, substream(cfg.seed, "image-noise", grade, *image_key))
+        read = []
+        for number, png in enumerate(pdf_pages_png(pdf, dpi=image.SCAN_DPI), start=1):
+            scan = image.degrade_page(png, params, number)
+            path = Path("pages") / stem / grade / f"page-{number:03d}.png"
+            (out / path).parent.mkdir(parents=True, exist_ok=True)
+            (out / path).write_bytes(scan)
+            record["pages"].append({"path": path.as_posix(), "grade": grade, "sha256": _sha(scan)})
+            read.append(image.ocr(image.degrade_page(png, params, number, blank_band=True)))
+        record["image_noise"] = params
+        # The PDF states the clean text; doc_text is what OCR read from the scan.
+        record["clean_text"] = label.doc_text
+        record["_ocr"] = "\n\n".join(read)
+    return record
 
 
 def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
@@ -459,6 +469,8 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
     axes = Coverage()
     if cfg.splits:
         lines["split_assignments"] = []
+    if cfg.other_mail is not None and cfg.other_mail.n_matters:
+        lines["other_bin"] = []
     hub_splits: Counter[str] = Counter()
     with (PdfRenderer() if "pdf" in cfg.renditions else nullcontext()) as renderer:
         _generate_into(cfg, out, renderer, lines, coverage, axes, hub_splits)
@@ -518,6 +530,36 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
                               gt["group_role"], row["extended"]["doc_kind"])
             coverage["|".join((gen.claim.lob, gen.decision.determination, gt["gt_fields"]["intent"],
                                gen.defect.kind if gen.defect else "clean"))] += 1
+    if cfg.other_mail is not None and cfg.other_mail.n_matters:
+        from ..mail.other import generate_other
+
+        _mail_into(cfg, out, renderer, lines, hub_splits, generate_other(cfg))
+
+
+def _mail_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[str]], hub_splits: Counter[str],
+               matters: Any) -> None:
+    """Non-claim mail (``icm.mail``), after the claims: its rows, renditions and set assignments."""
+    from . import mail
+
+    for matter in matters:
+        matter, noise = mail.degrade_mail(cfg, matter)
+        rows = mail.mail_rows(cfg, matter, noise)
+        records = mail.write_mail_renditions(cfg, matter, rows, renderer, out) if renderer is not None else None
+        if cfg.image_grade != "Q1":
+            matter, noise = mail.scan_mail(matter, records)
+            rows = mail.mail_rows(cfg, matter, noise)
+        if records is not None:
+            lines["renditions"].extend(_dump(r) for r in records)
+        for row in rows:
+            for key in ("default", "ground_truth", "extended"):
+                lines[key].append(_dump(row[key]))
+            gt = row["ground_truth"]
+            hub_splits[gt["split"]] += 1
+            lines["other_bin"].append(_dump(mail.triage_row(row)))
+            if cfg.splits:
+                lines["split_assignments"].append(_dump(splits.assignment_row(
+                    document_id=gt["document_id"], doc_class=gt["expected"], subclass=gt["expected_subclass"],
+                    set_name=row["extended"]["set"], matter_id=gt["matter_id"], doc_text=row["default"]["doc_text"])))
 
 
 def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Counter[str],
@@ -571,6 +613,9 @@ def _write_split(cfg: GenConfig, out: Path, rows: list[str], files: dict[str, An
         "seed": cfg.seed,
         "sizes": sizes,
         "matters": splits.sizes(cfg.n_claims, cfg.splits.sets),
+        **({"matters_by_stream": {stream: splits.sizes(n, cfg.splits.sets)
+                                  for stream, n in splits.stream_sizes(cfg).items()}}
+           if len(splits.stream_sizes(cfg)) > 1 else {}),
         "retired": {},
         "dataset": {"name": cfg.dataset_name, "revision": revision,
                     "revision_note": "sha1 of the default and ground_truth row files' sha256s"},

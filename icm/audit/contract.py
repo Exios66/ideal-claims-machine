@@ -79,6 +79,8 @@ def audit(dataset_dir: str | Path) -> list[str]:
 
     if manifest.get("config", {}).get("splits"):
         findings += audit_experiment_sets(root, manifest, truth, extended)
+    if (root / "other_bin.jsonl").exists() or manifest.get("config", {}).get("other_mail"):
+        findings += audit_other_bin(root, truth)
     if (root / "dfe.jsonl").exists() or (root / "packages.jsonl").exists():
         findings += audit_dfe(root, default, truth, extended, by_matter)
 
@@ -128,6 +130,10 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
         text = default.get(name, {}).get("doc_text", "")
         if not text and row.get("review_reason") != EMPTY_CAUSE:
             findings.append(where + "no document text")
+            continue
+        if row["expected"] != contract.DOC_TYPE:
+            _audit_class_row(row, text, findings, labels.get(name, {}))
+            by_matter.setdefault(row["matter_id"], []).append(row)
             continue
         gt = row["gt_fields"]
         presence = json.loads(gt["gt_presence"])
@@ -217,6 +223,68 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
                         findings.append(where + f"{field} entry {piece[:40]!r} is not in the text verbatim")
         by_matter.setdefault(row["matter_id"], []).append(row)
     return by_matter
+
+
+#: List fields whose every entry is printed verbatim (``keywords`` name the document, not its text).
+VERBATIM_LIST_FIELDS = ("key_facts", "action_items", "additional_recipients")
+
+
+def _audit_class_row(row: dict[str, Any], text: str, findings: list[str], labels: dict[str, Any]) -> None:
+    """A row of a class other than ``insurance_claim``, checked against its class spec
+    (``icm.classes``): identity, routing, a decided label on every field of the spec, closed
+    vocabularies, and every printed value verbatim in the text."""
+    from ..export.mail import decode_fields
+
+    name = row["filename"]
+    where = f"{name}: "
+    if row["document_id"] != mailroom.document_id(name):
+        findings.append(where + "document_id does not follow the mailroom rule")
+    if row["split"] != mailroom.split_of(name):
+        findings.append(where + "split does not follow the md5(filename) rule")
+    if row["content_sha256"] != mailroom.content_sha256(text):
+        findings.append(where + "content_sha256 does not match the text")
+    spec = REGISTRY.get(row["expected"])
+    if spec is None:
+        findings.append(where + f"expected class {row['expected']!r} has no class spec")
+        return
+    if row["expected_specialist"] != spec.specialist:
+        findings.append(where + f"routed to {row['expected_specialist']!r}, not the class's specialist")
+    if row["expected_subclass"] not in spec.subclasses:
+        findings.append(where + f"unknown subclass {row['expected_subclass']!r} for {spec.key}")
+    unrouted = [c for c in contract.ROUTING_COLUMNS if row.get(c) in (None, "")]
+    if unrouted:
+        findings.append(where + f"routing columns left empty: {unrouted}")
+    if row.get("review_expected") == "true" and not row.get("review_reason"):
+        findings.append(where + "routed to review without a review_reason")
+    gt = row["gt_fields"]
+    presence = json.loads(gt["gt_presence"])
+    if set(presence) != set(spec.field_types):
+        findings.append(where + f"gt_presence does not name exactly the fields of {spec.key}")
+    native = decode_fields(gt, dict(spec.field_types))
+    status = {f: l.get("status", "clear") for f, l in labels.items()}
+    for field, kind in spec.field_types.items():
+        value, code = native[field], presence.get(field)
+        unscored = status.get(field) in UNSCORED_STATUSES
+        if code not in contract.DECIDED_PRESENCE_CODES and not (code == "pending_annotation" and unscored):
+            findings.append(where + f"{field} has no decided label")
+            continue
+        empty = value in (None, [])
+        if empty != (code != "populated"):
+            findings.append(where + f"{field} value and presence code {code!r} disagree")
+        if empty or status.get(field) == "degraded":
+            continue
+        if field in spec.vocabularies and value not in spec.vocabularies[field]:
+            findings.append(where + f"{field} value {value!r} is outside its vocabulary")
+        if kind in VERBATIM_TYPES and str(value) not in text:
+            findings.append(where + f"{field} value {value!r} is not in the text verbatim")
+        if kind == "money" and mailroom_money(float(value)) not in text:
+            findings.append(where + f"{field} amount {value} is not printed in the text")
+        if field in VERBATIM_LIST_FIELDS:
+            missing = [v for v in value if v not in text]
+            if missing:
+                findings.append(where + f"{field} entry {missing[0][:40]!r} is not in the text verbatim")
+    if row["expected_subclass"] != native.get("other_kind", row["expected_subclass"]):
+        findings.append(where + "the subclass of an other document must be its other_kind")
 
 
 def mailroom_money(amount: float) -> str:
@@ -411,7 +479,8 @@ def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[s
     bundle_docs: dict[str, set[str]] = {}
     if (root / "bundles.jsonl").exists():
         bundle_docs = {b["document_id"]: {d["document_id"] for d in b["documents"]} for b in _read(root / "bundles.jsonl")}
-    if {p["matter_id"] for p in packages} != set(by_matter) or len(packages) != len(by_matter):
+    claim_files = {m: rows_ for m, rows_ in by_matter.items() if any(r["group_role"] == "claim_form" for r in rows_)}
+    if {p["matter_id"] for p in packages} != set(claim_files) or len(packages) != len(claim_files):
         findings.append("packages.jsonl does not hold one package per claim file")
     for package in packages:
         where = f"{package['matter_id']}: package "
@@ -430,4 +499,45 @@ def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[s
         if detached != {r["document_id"] for r in rows if r["matter_id"] == package["matter_id"]
                         and r["disposition"] == "detach"}:
             findings.append(where + "detached documents differ from the DFE rows")
+    return findings
+
+
+def audit_other_bin(root: Path, truth: list[dict[str, Any]]) -> list[str]:
+    """``other_bin.jsonl``: one triage row per non-claim document, consistent with its routing.
+    ``other`` is the last resort: a document is expected there only when it is of class
+    ``other``; anything else found in the bin is reclaimed to its own class, and a document of
+    the bin is never reclaimed."""
+    from ..classes.registry import TRIAGE_ACTIONS
+
+    if not (root / "other_bin.jsonl").exists():
+        return ["other_bin.jsonl is missing although the config asks for other mail"]
+    findings: list[str] = []
+    rows = _read(root / "other_bin.jsonl")
+    by_id = {r["document_id"]: r for r in rows}
+    mail = {r["document_id"]: r for r in truth if r["matter_id"].startswith("ICM-OTHER-")}
+    if set(by_id) != set(mail) or len(by_id) != len(rows):
+        findings.append(f"other_bin.jsonl covers {len(by_id)} documents, the other stream wrote {len(mail)}")
+    for doc_id, row in by_id.items():
+        where = f"{row['filename']}: other_bin "
+        gt = mail.get(doc_id)
+        if gt is None:
+            continue
+        if (row["expected"], row["expected_subclass"]) != (gt["expected"], gt["expected_subclass"]):
+            findings.append(where + "routing differs from the ground truth")
+        if row["triage_action"] not in TRIAGE_ACTIONS:
+            findings.append(where + f"triage_action {row['triage_action']!r} is outside its vocabulary")
+        if row["expected_other"] != (gt["expected"] == "other"):
+            findings.append(where + "expected_other does not follow the class")
+        if gt["expected"] == "other":
+            if row["triage_action"] == "reclaim" or row["reclaim_class"] != "none":
+                findings.append(where + "an other document is reclaimed")
+            stated = gt["gt_fields"].get("triage_action")
+            if stated != row["triage_action"]:
+                findings.append(where + "triage_action differs from the document's own label")
+        elif (row["triage_action"], row["reclaim_class"]) != ("reclaim", gt["expected"]):
+            findings.append(where + f"a {gt['expected']} document in the bin must be reclaimed to its class")
+        if row["calibration_group"] == "must_be_other" and gt["expected"] != "other":
+            findings.append(where + "must_be_other but not of class other")
+        if row["calibration_group"] == "must_not_be_other" and gt["expected"] == "other":
+            findings.append(where + "must_not_be_other but of class other")
     return findings

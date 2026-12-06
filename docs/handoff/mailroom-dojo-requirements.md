@@ -176,6 +176,37 @@ The asks:
 4. Score rows for the DFE: attachment kind and key facts, forensic flags, disposition, package
    structure. Its other duties (the `other` bin, idle panning) follow in the next items.
 
+### 10. Register the `other` class, its last-resort rule and the DFE's bin
+
+`unknown_label: other` is dojo's fallback, but `other` has no definition, fields or specialist,
+so no threshold in the ambiguous band can be calibrated against it. The generator writes an
+`other` stream (`other_mail`): invoices first, then the other commercial and junk kinds; hard
+positives of named classes that must not be routed to `other`; and invoice + dunning-letter
+boundary pairs. Every document carries its expected triage in `other_bin.jsonl`. dojo's Hub
+importer reads the stream with nothing refused, its split importer accepts the sets against
+that index, and its scorer gives every document 1.0 (the claim notes and correspondence on the
+profile as it is, the `other` documents on the profile with the proposed class added).
+
+The asks:
+
+1. **Register `other`** as a class: definition "fails the definition of every named class";
+   last in `classification.match_order`; specialist `digital_forensics_expert`; subclasses the
+   `other_kind` vocabulary; fields from `other/core.v1` (`icm/classes/registry.py`). Until then,
+   its list fields (`key_facts`, `keywords`) stay JSON text in an imported snapshot.
+2. **The last-resort rule** in the classifier's and the sorter's prompts: choose `other` only
+   when no class fits; a partial fit goes to that class with review.
+3. **Calibration** of the weak band against the groups: the `other` rate on `must_not_be_other`
+   documents (over-weighting `other`) and `other` recall on `must_be_other`, within
+   `ambiguous_band`.
+4. **Triage and panning** as the DFE's duties: score `triage_action` and `reclaim_class` against
+   `other_bin.jsonl`; when idle, the DFE pans the bin and reclaims what the classifier missed.
+5. **The idle policy** as threshold-registry entries: core specialists triage the bin only after
+   an extended idle threshold, with an `other_templates` tool reading `other-templates.json`
+   (`icm primer`). Responsibility and score ownership stay with the DFE; backup triage is scored
+   on rows of its own.
+6. **The context rule**: a bill inside a claim file is that claim's attachment; a standalone
+   invoice is `other`.
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the
