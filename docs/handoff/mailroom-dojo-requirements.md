@@ -1,0 +1,104 @@
+# What mailroom-dojo needs to score the synthetic claims
+
+**From:** `Exios66/ideal-claims-machine` (the claims generator) · **For:** the owner of
+`Exios66/mailroom-dojo` · **Read against:** mailroom-dojo @ `159500e` · 2026-12-06
+
+mailroom-dojo is the source of truth for the schema and the scoring (ADR-0009). This generator
+reads its contract from dojo and changes nothing in dojo. Dojo's project memory lists "align the
+generator to fill the insurance label gaps" as standing work; this note lists what dojo has to add
+on its side, so the generated claims are scored by subclass and enter scoring and calibration
+without being labelled by hand. Each item follows dojo's own workflow: claim it on tracker #21
+(schemas) or #25 (labels) first, then open a PR to `develop`.
+
+## What the generator delivers today
+
+- Rows in the mailroom-dataset format (`default` and `ground_truth`), class `insurance_claim`,
+  with the 17 fields and types of dojo's `scoring.yaml` and the same label vocabularies.
+- **Every scored field of every document carries a decided label**: `populated`,
+  `schema_documented_absence` or `not_applicable`, never `pending_annotation`. Routing (class,
+  subclass, specialist, stage, review), matter grouping and split are always filled.
+  `icm audit` fails any row that breaks this, and `manifest.json` reports `label_completeness`.
+- Every claim form and letter values all seven `insurance_claim/core@v4` fields.
+- Fed back as a prediction, the ground truth scores 1.0 under `mailroom_dojo.field_scoring` on the
+  mailroom-dataset profile and on the core v4 schema, with every value found in the text by the
+  audit (`tests/test_mailroom_dojo.py`).
+- `icm export-hub` writes the Hub layout (`manifest.txt` with a `sha256 :` block, parquet shards);
+  `mailroom_labels.importers.hub.build_hub` imports it with no row refused, no label unlabelled
+  and every `content_sha256` verified (same test).
+- PDFs and page images share each row's `document_id`, so they carry the same labels.
+
+## Requested of dojo
+
+### 1. Register the new subclass tokens (tracker #21)
+
+The generator emits these `expected_subclass` values, which dojo's `insurance_claim.subclasses`
+(`fold: allowed_set`) does not list yet:
+
+| Token | Line | Notes |
+|---|---|---|
+| `liability` | Third-party liability | Built now |
+| `workers_comp` | Workers' compensation | Planned |
+| `life` | Life | Planned |
+| `travel` | Travel (`claim_type` `other`) | Planned |
+| `health_professional` | Professional health claim form | Planned. Not `carrier`: see below |
+| `health_institutional` | Institutional health claim form | Planned. Not `inpatient`/`outpatient` |
+
+Until a token is registered, dojo scores the row on the class core, which is correct but
+coarse. Places to add each token:
+
+- `config/clients/mailroom-dataset/scoring.yaml`, `insurance_claim.subclasses.tokens`;
+- `config/clients/mailroom-dataset/profile.yaml`, `insurance_claim.subclasses`;
+- `extraction-schema/schema-selection.yaml`, `insurance_claim.subclasses`, and a family if one
+  fits (`liability` with `auto` and `property` in `property_casualty`, if the owner agrees);
+- the derived lineage files (`derive_schemas.py`), logged in `admission-log.jsonl`.
+
+The generator never emits `carrier`, `inpatient`, `outpatient` or `pde`: in dojo those are CMS
+DE-SynPUF source tables and select the `cms_desynpuf` row variant (`cms_source_table` added,
+`adjuster` and `denial_reasons` documented-absent). The audit refuses them.
+
+### 2. Specialist prompts per new subclass (ADR-0019, tracker #21)
+
+One prompt per registered lineage (`<set>/insurance_claim/<subclass>.txt`), with the source line
+of each core field for that subclass's forms. The generator can supply, per template, the label
+printed beside each core field, so the contracts' `by_subclass` entries can be written from it.
+
+### 3. A pinned Hub revision for the synthetic set (tracker #25)
+
+When a synthetic set is published, its `manifest.txt` and shard hashes go into a pins file in
+the form of `hub-revisions.yaml`, and the import runs `mailroom-labels import-hub` with a profile
+that names the synthetic dataset repository. The generator's export is deterministic, so a pin
+can be checked against a fresh export.
+
+### 4. A tier ruling for labels that are synthetic by construction (ADR-0011)
+
+ADR-0011 defines `gold`, `ground_truth` and `silver`; headline scores and calibration read gold
+and ground truth only. These labels are written by the same code that prints each value, and
+every one is checked verbatim against the text, so none needs a person to label it. The ask is a
+ruling, recorded as dojo records rulings, on which tier they take:
+
+- **`ground_truth`** (the generator's recommendation): they are the published value of their
+  dataset, like the Hub's, so they feed scoring and calibration directly and leave the labeling
+  campaign to other classes. They would be reported in their own rows by source corpus, so a
+  synthetic share never hides in a headline.
+- **A new tier** (for example `synthetic`), if the owner prefers synthetic rows never be pooled
+  with real ones, scored and reported separately like silver but without a gate round.
+
+Either way the rows must not enter an annotation queue: `annotation_method` is `synthetic` and no
+field is `pending_annotation`.
+
+### 5. Evidence rules for the blocked candidate `adjuster`
+
+`adjuster` is blocked as a candidate because it is valued on auto only. The generator's coverage
+report will give, per field, the dominant-value share overall and within each subclass, the two
+numbers dojo's evidence rules test (near-constant and fixed-by-subclass, both failing at 0.90),
+and the gap-fill config is tuned so `adjuster`, `coverage_determination` and `claim_type` vary
+within every subclass. Whether synthetic evidence may count toward admission is part of the tier
+ruling above.
+
+## How the generator stays in step
+
+`icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the
+profile's field types, vocabularies, subclass tokens, CMS variant markers or the core v4 field
+list change, so a dojo change that affects claims is seen here on the next pin bump. When dojo
+registers a token from item 1, the test asks for it to move from `NEW_SUBCLASSES` to
+`KNOWN_SUBCLASSES`.
