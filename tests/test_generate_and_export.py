@@ -10,6 +10,7 @@ from icm.audit.contract import audit
 from icm.cli import main
 from icm.config import GenConfig, load_config
 from icm.export.mailroom import decode_gt_fields, write_dataset
+from icm import generate as generate_mod
 from icm.generate import generate_claim
 from icm.schema import contract
 from icm.schema.extraction import ClaimExtraction
@@ -165,3 +166,25 @@ def test_a_selected_defect_is_never_silently_skipped():
     for index in range(cfg.n_claims):
         gen = generate_claim(cfg, index)
         assert gen.defect is not None and gen.defect.kind == "below_deductible"
+
+
+def test_the_last_redraw_is_kept_when_it_is_eligible(monkeypatch):
+    calls = {"n": 0}
+    real = generate_mod._selectable
+
+    def selectable(cfg, claim):
+        calls["n"] += 1
+        if calls["n"] <= generate_mod.MAX_REDRAWS:
+            return []
+        return real(cfg, claim)
+
+    monkeypatch.setattr(generate_mod, "_selectable", selectable)
+    gen = generate_claim(GenConfig(n_claims=1, seed=1, defect_rate=1.0), 0)
+    assert calls["n"] == generate_mod.MAX_REDRAWS + 1
+    assert gen.defect is not None
+
+
+def test_redraws_still_fail_when_nothing_eligible_is_drawn(monkeypatch):
+    monkeypatch.setattr(generate_mod, "_selectable", lambda cfg, claim: [])
+    with pytest.raises(ValueError, match="none of the selected defect kinds"):
+        generate_claim(GenConfig(n_claims=1, seed=1, defect_rate=1.0), 0)
