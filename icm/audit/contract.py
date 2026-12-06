@@ -69,9 +69,9 @@ def audit(dataset_dir: str | Path) -> list[str]:
                 findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
 
     # A scanned grade's PDF states the clean text; its doc_text is what OCR read from the scan.
-    clean = {name: r["doc_text"] for name, r in default.items()}
+    clean: dict[str, str] = {}
     if (root / "renditions.jsonl").exists():
-        clean |= {r["filename"]: r["clean_text"] for r in _read(root / "renditions.jsonl") if "clean_text" in r}
+        clean = {r["filename"]: r["clean_text"] for r in _read(root / "renditions.jsonl") if "clean_text" in r}
     if (root / "bundles.jsonl").exists():
         findings += audit_bundles(root, default, {r["document_id"]: r for r in truth}, clean)
     elif manifest.get("config", {}).get("bundles"):
@@ -300,7 +300,9 @@ def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dic
                 findings.append(where + "bundle pdf sha256 differs from bundles.jsonl")
             from ..render.to_pdf import pdf_text
 
-            stated = SEPARATOR.join((clean or {}).get(p["filename"], t) for p, t in zip(parts, texts))
+            # A scanned package's PDF states its documents' clean texts; a born-digital one, its own text.
+            scanned = clean and all(p["filename"] in clean for p in parts)
+            stated = SEPARATOR.join(clean[p["filename"]] for p in parts) if scanned else text
             if " ".join(pdf_text(data)).split() != stated.split():
                 findings.append(where + "bundle pdf does not state exactly the words of its text in order")
     return findings
