@@ -118,10 +118,15 @@ def _audit_determinations(truth: list[dict[str, Any]], default: dict[str, dict[s
             continue  # reported by the row checks
         if label is None:
             continue
-        claim_id = default.get(row["filename"], {}).get("metadata", {}).get("icm_claim_id")
-        if determinations.get(claim_id) != label:
+        metadata = default.get(row["filename"], {}).get("metadata")
+        claim_id = metadata.get("icm_claim_id") if isinstance(metadata, dict) else None
+        if not isinstance(claim_id, str) or claim_id not in determinations:
+            findings.append(f"{row['filename']}: coverage_determination has no claim to check against "
+                            f"(metadata.icm_claim_id {claim_id!r})")
+            continue
+        if determinations[claim_id] != label:
             findings.append(f"{row['filename']}: coverage_determination {label!r} is not the claim's "
-                            f"re-derived determination {determinations.get(claim_id)!r}")
+                            f"re-derived determination {determinations[claim_id]!r}")
     return findings
 
 
