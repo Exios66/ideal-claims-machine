@@ -121,6 +121,9 @@ def audit(dataset_dir: str | Path) -> list[str]:
 
     ids = {r["document_id"] for r in truth}
     for matter, rows in by_matter.items():
+        if {r["split"] for r in rows} != {mailroom.matter_split(matter)}:
+            findings.append(f"{matter}: the claim file's documents are not all in the matter's split "
+                            f"{mailroom.matter_split(matter)!r}, so a claim would leak across splits")
         for row in rows:
             siblings = {r["document_id"] for r in rows} - {row["document_id"]}
             if set(row["related_document_ids"]) != siblings or not siblings <= ids:
