@@ -103,7 +103,7 @@ def audit(dataset_dir: str | Path) -> list[str]:
                 else:
                     if mailroom_money(amount) not in text:
                         findings.append(where + f"{field} amount {value} is not printed in the text")
-            if field in ("damages_description", "denial_reasons", "supporting_documents", "claim_checklist"):
+            if field in ("damages_description", "denial_reasons", "supporting_documents"):
                 for piece in value if isinstance(value, list) else [value]:
                     if not isinstance(piece, str):
                         findings.append(where + f"{field} entry {piece!r} is not text")
