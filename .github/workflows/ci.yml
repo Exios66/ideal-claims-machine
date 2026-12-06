@@ -29,3 +29,22 @@ jobs:
           icm generate --config configs/smoke.yaml --out out/b
           diff -r out/a out/b
           icm audit out/a
+
+  render:
+    # PDF and page-image renditions: one Python version, Chromium pinned by the render extra.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,render]"
+      - run: python -m playwright install --with-deps chromium
+      - run: pytest -rs tests/test_render.py
+      - name: Sample set renders deterministically and passes the audit
+        run: |
+          icm generate --config configs/samples.yaml --out out/a
+          icm generate --config configs/samples.yaml --out out/b
+          diff -r out/a out/b
+          icm audit out/a
+          icm gallery out/a --out out/gallery --pdfs
