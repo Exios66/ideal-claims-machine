@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .scenarios.defects import REGISTRY
 from .world.reference import LINES
+from .world.sampler import MAX_CLAIMS
 
 
 class GenConfig(BaseModel):
@@ -18,7 +20,7 @@ class GenConfig(BaseModel):
     dataset_name: str = "ideal-claims"
     seed: int = 20261203
     as_of_date: date = date(2026, 12, 1)
-    n_claims: int = Field(default=100, ge=1)
+    n_claims: int = Field(default=100, ge=1, le=MAX_CLAIMS)
     #: Relative weight of each line of business.
     lob_weights: dict[str, float] = {"auto": 1.0, "property": 1.0, "liability": 1.0}
     #: Share of claims that get one registered defect.
@@ -33,8 +35,11 @@ class GenConfig(BaseModel):
     @classmethod
     def _lobs(cls, v: dict[str, float]) -> dict[str, float]:
         unknown = set(v) - set(LINES)
-        if unknown or not v or sum(v.values()) <= 0:
-            raise ValueError(f"lob_weights must name lines from {sorted(LINES)} with positive total; got {v}")
+        if unknown or not v:
+            raise ValueError(f"lob_weights must name lines from {sorted(LINES)}; got {v}")
+        _check_weights("lob_weights", v)
+        if not 0 < sum(v.values()) < math.inf:
+            raise ValueError(f"lob_weights must have a finite, positive total; got {v}")
         return v
 
     @field_validator("defect_weights")
@@ -43,8 +48,12 @@ class GenConfig(BaseModel):
         unknown = set(v) - set(REGISTRY)
         if unknown:
             raise ValueError(f"unknown defect kinds {sorted(unknown)}; known: {sorted(REGISTRY)}")
+        _check_weights("defect_weights", v)
+        if v and sum(v.values()) <= 0:
+            raise ValueError("defect_weights selects no defect kind (every weight is zero); leave it empty for all kinds")
+        if sum(v.values()) == math.inf:
+            raise ValueError(f"defect_weights must have a finite total; got {v}")
         return v
-
 
     @field_validator("renditions")
     @classmethod
@@ -53,6 +62,13 @@ class GenConfig(BaseModel):
         if "text" not in v or set(v) - set(known) or ("png" in v and "pdf" not in v):
             raise ValueError(f"renditions must include 'text', name only {known}, and 'png' needs 'pdf'; got {v}")
         return [k for k in known if k in v]
+
+
+def _check_weights(name: str, weights: dict[str, float]) -> None:
+    """Weights are finite and not negative; zero leaves a choice out."""
+    bad = {k: w for k, w in weights.items() if not math.isfinite(w) or w < 0}
+    if bad:
+        raise ValueError(f"{name} must be finite and not negative; got {bad}")
 
 
 def load_config(path: str | Path) -> GenConfig:
