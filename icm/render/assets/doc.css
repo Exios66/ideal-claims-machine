@@ -4,7 +4,9 @@
 @page { size: Letter; margin: 0.7in 0.75in 0.75in 0.4in; }
 #icm-root { padding-left: 0.6in; }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { margin: 0; color: #1c1c1f; font-variant-ligatures: none; font-kerning: normal; }
+/* Kerning off: a kerned space can fall under pdfium's space threshold, so a reader
+   extracts "GA 30913" or "Signed: Amara" as one word. Ligatures are already off. */
+body { margin: 0; color: #1c1c1f; font-variant-ligatures: none; font-kerning: none; }
 .font-serif { font-family: "ICM Serif", serif; }
 .font-sans { font-family: "ICM Sans", sans-serif; }
 .doc { font-size: 10.2pt; line-height: 1.38; }

@@ -111,7 +111,7 @@ def audit(dataset_dir: str | Path) -> list[str]:
                 else:
                     if mailroom_money(amount) not in text:
                         findings.append(where + f"{field} amount {value} is not printed in the text")
-            if field in ("damages_description", "denial_reasons", "supporting_documents"):
+            if field in ("damages_description", "denial_reasons", "supporting_documents", "claim_checklist"):
                 for piece in value if isinstance(value, list) else [value]:
                     if not isinstance(piece, str):
                         findings.append(where + f"{field} entry {piece!r} is not text")
@@ -161,12 +161,24 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
         findings.append(f"renditions.jsonl has no record for {len(unrendered)} document(s), e.g. {unrendered[0]}")
     for record in records:
         where = f"{record['filename']}: "
-        data = (root / record["pdf"]["path"]).read_bytes()
+        pdf_path = root / record["pdf"]["path"]
+        if not pdf_path.is_file():
+            findings.append(where + "pdf is missing")
+            continue
+        data = pdf_path.read_bytes()
         if hashlib.sha256(data).hexdigest() != record["pdf"]["sha256"]:
             findings.append(where + "pdf sha256 differs from renditions.jsonl")
+        missing_page = False
         for page in record["pages"]:
-            if hashlib.sha256((root / page["path"]).read_bytes()).hexdigest() != page["sha256"]:
+            page_path = root / page["path"]
+            if not page_path.is_file():
+                findings.append(where + f"{page['path']} is missing")
+                missing_page = True
+                continue
+            if hashlib.sha256(page_path.read_bytes()).hexdigest() != page["sha256"]:
                 findings.append(where + f"{page['path']} sha256 differs from renditions.jsonl")
+        if missing_page:
+            continue
         text = default.get(record["filename"], {}).get("doc_text", "")
         # Compared as a sequence, not a bag of words: a PDF whose sentences or fields are
         # rearranged says something else, even though every word is still there.
