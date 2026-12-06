@@ -14,6 +14,17 @@ from ..schema.world import Claim
 from ..world import reference as ref
 
 
+def _letter_to(claim: Claim):
+    """Who a carrier letter is written to.
+
+    On a life claim the insured has died. The letter goes to the beneficiary, who is the claimant,
+    not to the person the loss notice says has died.
+    """
+    if claim.lob == "life":
+        return claim.claimant
+    return claim.insured
+
+
 def _checklist_line(code: str, peril_label: str, facts: dict) -> str | None:
     """A checklist entry the letter also prints, or nothing when the page does not evidence it."""
     if code == "R_EXCLUSION":
@@ -23,6 +34,8 @@ def _checklist_line(code: str, peril_label: str, facts: dict) -> str | None:
     if code == "R_BELOW_DEDUCTIBLE":
         return f"Deductible: {facts['deductible']}"
     return None
+
+
 
 
 def _reference_block(d: Doc, claim: Claim) -> None:
@@ -113,14 +126,15 @@ def determination_letter(claim: Claim, decision: Decision) -> tuple[Doc, Documen
     d.line("Claims Department", role="letterhead_sub")
     d.blank()
     d.line(f"Date: {claim.decision_date.isoformat()}", role="dateline")
-    d.line(claim.insured.name, role="address")
-    d.line(claim.insured.address, role="address")
+    addressee = _letter_to(claim)
+    d.line(addressee.name, role="address")
+    d.line(addressee.address, role="address")
     d.blank()
     d.line("RE: CLAIM DETERMINATION", role="title")
     _reference_block(d, claim)
     d.kv("Date Reported", F("date_filed", claim.date_filed.isoformat()))
     d.blank()
-    d.line(f"Dear {claim.insured.name},", role="salutation")
+    d.line(f"Dear {addressee.name},", role="salutation")
     d.blank()
     d.line(f"We have reviewed the {line_.title.lower()} claim reported for the following loss:")
     d.line(F("damages_description", claim.loss.description), role="quote")

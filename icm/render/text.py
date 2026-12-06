@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from ..schema import contract
 from ..schema.labels import DocumentLabel, FieldLabel
 from ..schema.world import Claim
+from ..world import reference as ref
 
 if TYPE_CHECKING:
     from .layout import Doc
@@ -87,7 +88,7 @@ def _common_values(claim: Claim) -> dict:
         "policy_number": claim.policy.number,
         "insurer": claim.policy.carrier,
         "insured_party": claim.insured.name,
-        "claim_type": claim.lob,
+        "claim_type": ref.LINES[claim.lob].claim_type,
         "date_of_loss": claim.loss.date_of_loss.isoformat(),
         "claimed_amount": claim.claimed_cents / 100,
     }

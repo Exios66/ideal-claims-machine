@@ -70,11 +70,17 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
         effective=effective, expiration=expiration, notice_limit_days=line.notice_limit_days, coverage=coverage,
     )
 
-    insured = _party(rng, "business" if line.third_party else "person")
+    insured = _party(rng, line.insured_kind)
     claimant = _party(rng, "person") if line.third_party else insured
     peril = rng.choice(line.covered)
     _, loss_city = _address(rng)
-    location = insured.address if lob != "auto" else f"{rng.choice(ref.STREETS)} near {rng.choice(ref.STREETS)}, {loss_city}"
+    if lob == "auto":
+        street, cross = rng.sample(ref.STREETS, 2)  # two different streets: never "X near X"
+        location = f"{street} near {cross}, {loss_city}"
+    else:
+        location = insured.address
+    if lob == "travel":
+        location = loss_city
 
     items = build_items(rng, peril, limit, deductible)
     attachments = build_attachments(rng, line, peril)
@@ -88,7 +94,40 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
                   description=rng.choice(peril.descriptions), authority_report_number=report_number),
         line_items=items, date_filed=date_filed, decision_date=decision_date, attachments=attachments,
         prior_claims_12m=rng.randint(0, 2),
+        # Drawn last, so adding a detail never changes the claims an existing config produces.
+        details=sample_details(rng, lob, date_of_loss),
     )
+
+
+def sample_details(rng: random.Random, lob: str, date_of_loss: date) -> dict[str, str]:
+    """Line-specific facts and the third parties behind each attachment (Layer B)."""
+    make, models = rng.choice(ref.VEHICLE_MAKES)
+    city, _, _ = rng.choice(ref.CITIES)
+    details = {
+        "officer": f"Officer {_person(rng)}",
+        "police_department": f"{city} Police Department",
+        "repair_shop": rng.choice(ref.REPAIR_SHOPS),
+        "contractor": rng.choice(ref.CONTRACTORS),
+        "medical_provider": rng.choice(ref.MEDICAL_PROVIDERS),
+        "vendor": rng.choice(ref.VENDORS),
+        "estimate_number": f"EST-{rng.randint(100000, 999999)}",
+        "invoice_number": f"INV-{rng.randint(10000, 99999)}",
+        "provider_account": f"PA-{rng.randint(1000000, 9999999)}",
+    }
+    if lob == "auto":
+        details["vehicle"] = f"{rng.randint(date_of_loss.year - 12, date_of_loss.year)} {make} {rng.choice(models)}"
+    elif lob == "workers_comp":
+        details["job_title"] = rng.choice(ref.JOB_TITLES)
+        details["body_part"] = rng.choice(ref.BODY_PARTS)
+        details["weekly_wage"] = f"${rng.randint(520, 1650)}.00"
+        details["hire_date"] = (date_of_loss - timedelta(days=rng.randint(90, 3650))).isoformat()
+    elif lob == "life":
+        details["relationship"] = rng.choice(ref.RELATIONSHIPS)
+        details["date_of_birth"] = (date_of_loss - timedelta(days=rng.randint(30 * 365, 80 * 365))).isoformat()
+    elif lob == "travel":
+        details["departure"] = (date_of_loss + timedelta(days=rng.randint(0, 3))).isoformat()
+        details["return"] = (date_of_loss + timedelta(days=rng.randint(5, 14))).isoformat()
+    return details
 
 
 def build_items(rng: random.Random, peril: ref.Peril, limit: int, deductible: int) -> list[LineItem]:

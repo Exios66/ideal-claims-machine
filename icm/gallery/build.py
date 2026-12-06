@@ -92,6 +92,19 @@ def build_gallery(dataset: str | Path, out_dir: str | Path, include_pdfs: bool =
             doc["pdf"] = ""
         del doc["pages"]
 
+    # Claim packages: every document of a claim file in one input (icm.export.bundles).
+    packages: dict[str, list[dict[str, Any]]] = {}
+    if (dataset / "bundles.jsonl").exists():
+        for record in _read(dataset / "bundles.jsonl"):
+            pdf = ""
+            if include_pdfs and "pdf" in record:
+                (out / "claim_files").mkdir(exist_ok=True)
+                pdf = f"claim_files/{Path(record['pdf']['path']).name}"
+                shutil.copyfile(dataset / record["pdf"]["path"], out / pdf)
+            packages.setdefault(record["matter_id"], []).append(
+                {"kind": record["kind"], "size": len(record["documents"]), "pdf": pdf,
+                 "documents": [d["doc_kind"] for d in record["documents"]]})
+
     summary = {
         "dataset": manifest["dataset_name"], "generator": manifest["generator_version"],
         "seed": manifest["config"]["seed"], "documents": len(docs),
@@ -100,7 +113,8 @@ def build_gallery(dataset: str | Path, out_dir: str | Path, include_pdfs: bool =
         "by_line": dict(Counter(d["line"] for d in docs if d["position"] == 1)),
         "by_determination": dict(Counter(d["determination"] for d in docs if d["position"] == 1)),
     }
-    payload = json.dumps({"summary": summary, "docs": docs}, ensure_ascii=False, sort_keys=True)
+    summary["packages"] = sum(len(v) for v in packages.values())
+    payload = json.dumps({"summary": summary, "docs": docs, "packages": packages}, ensure_ascii=False, sort_keys=True)
     # Neutralise "</" so no value can close the script element it is embedded in.
     (out / "data.js").write_text("window.ICM_DATA=" + payload.replace("</", "<\\/") + ";\n", encoding="utf-8")
     shutil.copyfile(ASSETS / "index.html", out / "index.html")

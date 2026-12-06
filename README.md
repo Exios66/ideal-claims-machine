@@ -13,17 +13,21 @@ The full design and build plan is in
 
 ## Status
 
-Phases 0–2 of the plan are built:
+Phases 0–3 of the plan are built (phase 3 except the health lines), and phase 4 has begun with
+the text grades:
 
 | Built | Not yet built |
 |---|---|
-| Seeded, reproducible generation and a CLI | PDF and page-image rendering (phase 3) |
-| The mailroom's 17-field claim schema, validated on export | Attachments as documents of their own (phases 3 and 5) |
-| Claim world for auto, property and liability | Workers' comp, life and health lines |
-| Rule engine with reason codes, checked by an independent re-derivation | Noise and quality grades (phase 4) |
-| 11 registered defect kinds, each producing a known outcome | Standard form layouts (phase 6) |
-| Two clean-text documents per claim: notice of loss, determination letter | The Hugging Face release and the mailroom-dojo module |
-| Export in the mailroom row format, plus an audit of the written files | |
+| Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
+| The mailroom's 17-field claim schema, checked against mailroom-dojo | Content and fill noise, scanned-image grades Q2–Q5 with OCR text (phase 4) |
+| Claim worlds for auto, property, liability, workers' comp, life and travel | The full attachment library and cross-document defects (phase 5) |
+| Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
+| 11 registered defect kinds, each producing a known outcome | |
+| Claim files: claim form, attachments, adjuster's report, letters | |
+| Every document as text, PDF and page images, labelled by construction | |
+| Coverage per axis, with required values that fail a run when empty | |
+| Export in the mailroom row format and the Hub layout, plus an audit | |
+| Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 
 ## Quick start
 
@@ -47,7 +51,93 @@ always produces the same bytes, and claim number 17 is the same claim in a run o
 | `extended.jsonl` | Per field: value, extractability status and the character spans where it is printed |
 | `claims.jsonl` | The full claim world and the rule decision with its check trace |
 | `defects.jsonl` | Every injected defect and the outcome it must produce |
-| `manifest.json` | Config, versions, file hashes, split counts, coverage matrix |
+| `manifest.json` | Config, versions, file hashes, split counts, label completeness, coverage per axis |
+| `renditions.jsonl`, `pdf/`, `pages/` | With `renditions: [text, pdf, png]`: each document's PDF and page images, with hashes |
+| `bundles_default.jsonl`, `bundles_ground_truth.jsonl`, `bundles.jsonl`, `claim_files/` | Claim packages: all of a claim's documents as one input (below) |
+
+## Claim files
+
+Each claim is a file of related documents sharing a `matter_id`, in the order they arrive:
+
+| Document | `group_role` | `intent` |
+|---|---|---|
+| Cover letter from the claimant (half of claims) | `cover_letter` | `claim_filing` |
+| Notice of loss; employer's first report of injury (workers' comp); claimant's statement (life) | `claim_form` | `claim_filing` |
+| Police report, itemised medical bill, repair or contractor estimate, receipts, when the claim calls for them and they were received | the attachment kind | `other` |
+| Adjuster's report, on most claims that reached the amount review | `adjuster_report` | `loss_report` |
+| Reservation of rights, on claims held for investigation | `reservation_of_rights` | `coverage_determination` |
+| Determination letter | `determination_letter` | `coverage_determination` |
+
+Every document is labelled with only what it prints. An attachment never labels the policy
+number or an amount claimed (an estimate states costs, not a claim); only letters label a
+determination. Documents that speak for the claim value all seven core v4 fields.
+
+### Claim packages
+
+A claim also arrives as a package: several forms in one envelope, upload or PDF. Each claim is
+written twice more, as packages a pipeline reads at once:
+
+| Package | Holds | `intent` |
+|---|---|---|
+| `claim_submission` | what the claimant sends: cover letter, claim form, attachments received | `claim_filing` |
+| `claim_file` | the whole file, carrier documents included | `coverage_determination` |
+
+- **Text:** a package's `doc_text` is the full text of every document in it, in arrival order,
+  separated by a page break (`\f`).
+- **Labels:** its 17 labels are the claim's fields as the package states them, merged from its
+  documents. The claim's fields come from the first document that states them; the determination
+  and reasons are the latest; lists are unioned. Every value is printed verbatim in the package
+  text, at the span its label records.
+- **Files:** `bundles_default.jsonl` and `bundles_ground_truth.jsonl` hold the packages in the
+  mailroom row format. `bundles.jsonl` records each document's offsets and pages. With PDFs,
+  `claim_files/<package>.pdf` is the documents' PDFs in order.
+- **Hub:** `icm export-hub --bundles` writes the packages as their own Hub layout for dojo.
+- **Config:** `bundles: [claim_submission, claim_file]` is the default; `[]` turns packages off.
+
+A claim's documents and packages all sit in one split. The mailroom rule
+(`md5(filename) % 10`) still decides each file's split, and filenames carry a short suffix where
+needed so that every file of a matter lands in the matter's split. A package repeats its
+documents' text, so a claim split across train and test would leak.
+
+## Renditions and the gallery
+
+With the `render` extra (`pip install -e ".[render]"`, then `playwright install chromium`),
+`renditions: [text, pdf, png]` renders each document from the same layout as its text: the PDF
+states exactly the words of `doc_text`, in order, and every page carries a "synthetic test
+document" margin band drawn as an image, never as text. `icm gallery <dataset> --out <dir>`
+builds a browsable view of the claim files beside their routing and labels (`--pdfs` adds the
+PDFs and a contact sheet).
+
+## Text grades
+
+`text_grade` (or `icm generate --text-grade`) degrades every document's text the way text is
+damaged on its way to a pipeline (spec section 9), without changing the claim:
+
+| Grade | `doc_text` looks like |
+|---|---|
+| T0 | clean, as from a born-digital PDF (the default) |
+| T1 | PDF text extraction: lines re-wrapped, page footers, a repeated header |
+| T2 | form flattening: labels and values on separate lines, indentation lost, bullets as ☐ |
+| T3 | OCR-like: 0/O, 1/l, 5/S, m/rn confusions, dropped and doubled spaces, hyphenation |
+| T4 | heavy: a fax header, lines lost and garbled, more confusions |
+
+The same config at each grade gives a **paired set**: identical claims, documents, filenames,
+splits and packages; only the text and its labels differ, so a score drop is attributable to the
+grade. Each character keeps the index of the clean character it came from, so every label span
+is re-mapped onto the damaged text and the field graded:
+
+- `clear`: still printed exactly; scored as usual.
+- `degraded`: damaged but readable (most of its characters survive); the **true** value is
+  scored, `as_printed` holds the damaged text and `canonical` what it was.
+- `unreadable`: lost or garbled; `gt_presence` is `pending_annotation`, so the field is left
+  unscored (dojo's Hub importer reads it as unlabelled).
+
+A document that loses a core field, or more than a fifth of what it states, is routed to review
+(`review_expected: "true"`, `expected_stage: review`, `review_reason: reporting_incomplete`). A
+package still states a field if any of its documents does. Each document's sidecar records
+the edit parameters, the field statuses and its completeness and extractability grades
+(`extended.jsonl`, `text_noise`). Text grades apply to the text rendition only; PDFs and page
+images are rendered at T0.
 
 ## Config
 
@@ -59,7 +149,15 @@ n_claims: 60
 lob_weights: {auto: 1, property: 1, liability: 1}
 defect_rate: 0.6          # share of claims given one defect
 defect_weights: {}        # e.g. {late_notice: 3, over_limit: 1}; empty = all kinds equally
+renditions: [text]        # add pdf and png for rendered documents
+text_grade: T0            # T1-T4 degrade the text (text rendition only)
+require_coverage: {}      # e.g. {intent: [loss_report], line: [life]}; the run fails if one is missing
 ```
+
+Lines: `auto`, `property`, `liability`, `workers_comp`, `life`, `travel` (`claim_type` `other`).
+Coverage axes for `require_coverage`: `line`, `claim_type`, `subclass`,
+`coverage_determination`, `intent`, `group_role`, `doc_kind`, `defect`. `configs/phase3.yaml`
+requires every line, determination, intent and document role.
 
 Defect kinds: `loss_before_inception`, `loss_after_expiration`,
 `policy_cancelled_before_loss`, `duplicate_claim`, `excluded_peril`, `late_notice`,
@@ -68,8 +166,10 @@ Defect kinds: `loss_before_inception`, `loss_after_expiration`,
 
 ## Tests
 
-`pytest` covers world invariants, each defect breaking exactly its rule, agreement of the
-two derivations over 10,000 claims, byte-for-byte determinism, and the export contract.
+`pytest` covers world invariants and each defect breaking exactly its rule on every line,
+agreement of the two derivations over 10,000 claims, byte-for-byte determinism, the export
+contract, the packet planner's rules and the labels on every document kind, coverage, and (with
+the `render` extra) the PDF and page-image renditions.
 
 ### Checked against mailroom-dojo
 

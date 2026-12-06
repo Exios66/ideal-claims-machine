@@ -25,7 +25,10 @@ def _browser_available() -> bool:
 
 pytestmark = pytest.mark.skipif(not _browser_available(), reason="no Chromium for Playwright")
 
-CFG = GenConfig(n_claims=8, seed=11, defect_rate=0.7, renditions=["text", "pdf", "png"])
+from .conftest import LOBS
+
+CFG = GenConfig(n_claims=10, seed=11, defect_rate=0.7, renditions=["text", "pdf", "png"],
+                lob_weights={lob: 1.0 for lob in LOBS})
 
 
 @pytest.fixture(scope="module")
@@ -135,6 +138,25 @@ def test_gallery_lists_every_document_with_its_labels(rendered, tmp_path):
         assert all((tmp_path / "gallery" / im["full"]).exists() for im in doc["images"])
         assert (tmp_path / "gallery" / doc["pdf"]).exists()
     assert (tmp_path / "gallery" / "contact_sheet.pdf").exists()
+    # every claim file links its two packages, each a PDF of all its documents
+    assert set(data["packages"]) == {d["matter"] for d in data["docs"]}
+    for packages in data["packages"].values():
+        assert [p["kind"] for p in packages] == ["claim_submission", "claim_file"]
+        assert all((tmp_path / "gallery" / p["pdf"]).exists() for p in packages)
+
+
+def test_package_pdf_is_its_documents_in_order(rendered):
+    from pypdf import PdfReader
+
+    records = {r["document_id"]: r for r in _records(rendered)}
+    for bundle in (json.loads(line) for line in (rendered / "bundles.jsonl").read_text().splitlines()):
+        reader = PdfReader(rendered / bundle["pdf"]["path"])
+        parts = [records[d["document_id"]] for d in bundle["documents"]]
+        assert len(reader.pages) == sum(len(p["pages"]) for p in parts) == len(bundle["pages"])
+        assert bundle["pages"] == [page for p in parts for page in p["pages"]]
+        from icm.render.to_pdf import PROVENANCE_SUBJECT
+
+        assert reader.metadata["/Subject"] == PROVENANCE_SUBJECT
 
 
 def test_audit_reports_rendered_files_it_cannot_index(rendered, tmp_path):
