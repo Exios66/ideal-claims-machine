@@ -91,3 +91,10 @@ def test_same_claim_same_attachment():
     a = {d.doc_text for g in generate(CFG.model_copy(update={"n_claims": 20})) for d in g.documents}
     b = {d.doc_text for g in generate(CFG.model_copy(update={"n_claims": 20})) for d in g.documents}
     assert a == b
+
+
+def test_every_attachment_is_part_of_the_submission():
+    """What the claimant sends, the whole library included, is in the claim_submission package."""
+    from icm.export.bundles import SUBMISSION_ROLES
+
+    assert set(library.ALL) <= SUBMISSION_ROLES
