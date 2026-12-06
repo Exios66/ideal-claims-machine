@@ -77,8 +77,16 @@ def audit(dataset_dir: str | Path) -> list[str]:
             findings.append(where + "normalized_text_sha256 does not match the text")
         if row["expected"] != contract.DOC_TYPE:
             findings.append(where + f"expected class is {row['expected']!r}")
-        if row["expected_subclass"] not in (*contract.KNOWN_SUBCLASSES, *contract.NEW_SUBCLASSES):
+        if row["expected_subclass"] in contract.CMS_SOURCE_TABLES:
+            findings.append(where + f"subclass {row['expected_subclass']!r} is a CMS source table, "
+                            "which dojo scores with the cms_desynpuf variant")
+        elif row["expected_subclass"] not in (*contract.KNOWN_SUBCLASSES, *contract.NEW_SUBCLASSES):
             findings.append(where + f"unknown subclass {row['expected_subclass']!r}")
+        # insurance_claim/core@v4: a document that speaks for the claim states all seven core fields.
+        if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
+            missing = [f for f in contract.CORE_FIELDS if presence.get(f) != "populated"]
+            if missing:
+                findings.append(where + f"claim-level document lacks core v4 fields: {missing}")
 
         try:
             ClaimExtraction.model_validate(native)
