@@ -85,12 +85,33 @@ def audit(dataset_dir: str | Path) -> list[str]:
         # Rendered files that nothing indexes cannot be checked against their text or hashes.
         findings.append("renditions.jsonl is missing: the rendered PDFs and page images cannot be audited")
 
+    determinations: dict[str, str] = {}
     for line in _read(root / "claims.jsonl"):
         again = rederive(line["claim"])
         decision = line["decision"]
+        determinations[line["claim"]["claim_id"]] = again["determination"]
         if (again["determination"], again["reasons"], again["payable_cents"]) != (
                 decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
             findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
+    findings += _audit_determinations(truth, default, determinations)
+    return findings
+
+
+def _audit_determinations(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
+                          determinations: dict[str, str]) -> list[str]:
+    """A letter's determination label is its claim's re-derived determination, not just a valid word."""
+    findings: list[str] = []
+    for row in truth:
+        try:
+            label = mailroom.decode_gt_fields(row["gt_fields"]).get("coverage_determination")
+        except (KeyError, TypeError, ValueError):
+            continue  # reported by the row checks
+        if label is None:
+            continue
+        claim_id = default.get(row["filename"], {}).get("metadata", {}).get("icm_claim_id")
+        if determinations.get(claim_id) != label:
+            findings.append(f"{row['filename']}: coverage_determination {label!r} is not the claim's "
+                            f"re-derived determination {determinations.get(claim_id)!r}")
     return findings
 
 
@@ -117,7 +138,15 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
             findings.append(where + "no document text")
             continue
         gt = row["gt_fields"]
-        presence = json.loads(gt["gt_presence"])
+        try:
+            presence = json.loads(gt["gt_presence"])
+            native = mailroom.decode_gt_fields(gt)
+        except (KeyError, TypeError, ValueError) as err:
+            findings.append(where + f"gt_fields do not decode: {err}")
+            continue
+        if not isinstance(presence, dict):
+            findings.append(where + "gt_presence is not a mapping of field to code")
+            continue
         status = {f: l.get("status", "clear") for f, l in labels.get(name, {}).items()}
         unreadable = [f for f in contract.FIELD_TYPES if status.get(f) in UNSCORED_STATUSES]
         # Content noise: a field the claimant did not know is absent, on purpose.
@@ -132,6 +161,8 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
             findings.append(where + "split does not follow the md5(filename) rule")
         if row["content_sha256"] != mailroom.content_sha256(text):
             findings.append(where + "content_sha256 does not match the text")
+        if row["normalized_text_sha256"] != mailroom.normalized_text_sha256(text):
+            findings.append(where + "normalized_text_sha256 does not match the text")
         if row["expected"] != contract.DOC_TYPE:
             findings.append(where + f"expected class is {row['expected']!r}")
         if row["expected_subclass"] in contract.CMS_SOURCE_TABLES:
@@ -152,7 +183,6 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
         if row.get("review_expected") == "true" and not row.get("review_reason"):
             findings.append(where + "routed to review without a review_reason")
 
-        native = mailroom.decode_gt_fields(gt)
         try:
             ClaimExtraction.model_validate(native, context={"unscored": unreadable})
         except ValidationError as err:
