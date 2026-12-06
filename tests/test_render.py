@@ -95,3 +95,17 @@ def test_same_config_same_pdf_and_png_bytes(rendered, tmp_path):
     for record in _records(rendered):
         for rel in [record["pdf"]["path"], *(p["path"] for p in record["pages"])]:
             assert (rendered / rel).read_bytes() == (again / rel).read_bytes(), rel
+
+
+def test_gallery_lists_every_document_with_its_labels(rendered, tmp_path):
+    from icm.gallery.build import build_gallery
+
+    summary = build_gallery(rendered, tmp_path / "gallery", include_pdfs=True)
+    data = json.loads((tmp_path / "gallery" / "data.js").read_text().removeprefix("window.ICM_DATA=").rstrip(";\n"))
+    assert summary["documents"] == len(data["docs"]) == len(_records(rendered))
+    assert summary["labels"]["needs_annotation"] == 0
+    for doc in data["docs"]:
+        assert len(doc["fields"]) == 17 and doc["images"]
+        assert all((tmp_path / "gallery" / im["full"]).exists() for im in doc["images"])
+        assert (tmp_path / "gallery" / doc["pdf"]).exists()
+    assert (tmp_path / "gallery" / "contact_sheet.pdf").exists()
