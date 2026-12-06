@@ -70,6 +70,14 @@ def params_for(grade: str, rng: random.Random) -> dict[str, Any]:
               "noise": round(rng.uniform(3, 6), 2)}
     else:
         raise ValueError(f"unknown image grade {grade!r}")
+    # Handling: a letter folded in three for its envelope, a staple, holes punched for a binder.
+    chance = {"Q2": (0.2, 0.2, 0.1), "Q3": (0.5, 0.5, 0.3), "Q4": (0.3, 0.3, 0.1), "Q5": (0.7, 0.3, 0.1)}[grade]
+    if rng.random() < chance[0]:
+        p["folds"] = sorted(round(rng.uniform(0.3, 0.37) * k, 3) for k in (1, 2))  # page fractions
+    if rng.random() < chance[1]:
+        p["staple"] = round(rng.uniform(25, 60), 1)  # degrees
+    if rng.random() < chance[2]:
+        p["holes"] = rng.choice((2, 3))
     return p
 
 
@@ -83,6 +91,7 @@ def degrade_page(png: bytes, p: dict[str, Any], page: int, *, blank_band: bool =
     if blank_band:
         edge = int(BAND_EDGE_IN * SCAN_DPI)
         image.paste(255, (0, 0, edge, image.height))
+    image = _handle(image, p)
     image = image.rotate(p["angle"], resample=Image.Resampling.BICUBIC, fillcolor=255)
     scale = p["dpi"] / SCAN_DPI
     if scale != 1:
@@ -127,6 +136,32 @@ def degrade_page(png: bytes, p: dict[str, Any], page: int, *, blank_band: bool =
     out = io.BytesIO()
     image.save(out, format="PNG", optimize=False, dpi=(p["dpi"], p["dpi"]))
     return out.getvalue()
+
+
+def _handle(image: Any, p: dict[str, Any]) -> Any:
+    """Folds, a staple and punch holes on the 300 dpi page, before it is scanned."""
+    from PIL import ImageDraw
+
+    if not {"folds", "staple", "holes"} & set(p):
+        return image
+    image = image.copy()
+    draw = ImageDraw.Draw(image)
+    w, h = image.size
+    for fraction in p.get("folds", ()):
+        y = int(h * fraction)
+        draw.line([(0, y), (w, y)], fill=150, width=3)  # the crease's shadow
+        draw.line([(0, y + 3), (w, y + 3)], fill=235, width=2)  # and its lit edge
+    if "staple" in p:
+        import math
+
+        cx, cy, half = int(0.45 * SCAN_DPI), int(0.35 * SCAN_DPI), int(0.22 * SCAN_DPI)
+        dx, dy = half * math.cos(math.radians(p["staple"])), half * math.sin(math.radians(p["staple"]))
+        draw.line([(cx - dx, cy - dy), (cx + dx, cy + dy)], fill=60, width=9)
+    for k in range(p.get("holes", 0)):
+        cy = int(h * ((k + 1) / (p["holes"] + 1)))
+        r = int(0.125 * SCAN_DPI)
+        draw.ellipse([int(0.25 * SCAN_DPI) - r, cy - r, int(0.25 * SCAN_DPI) + r, cy + r], fill=40)
+    return image
 
 
 def ocr(png: bytes) -> str:

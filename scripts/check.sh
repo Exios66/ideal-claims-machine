@@ -47,6 +47,10 @@ echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null
 
+echo "== paper submissions (fill noise), born-digital and scanned: deterministic, conform"
+twice paper --config configs/smoke.yaml --n-claims 6 --renditions text,pdf,png --fill-noise-rate 0.8
+twice paper-q3 --config configs/smoke.yaml --n-claims 3 --renditions text,pdf,png --fill-noise-rate 0.8 --image-grade Q3
+
 echo "== scanned grades: deterministic, conform"
 for grade in Q3 Q5; do
   twice "$grade" --config configs/smoke.yaml --n-claims 4 --renditions text,pdf,png --image-grade "$grade"
