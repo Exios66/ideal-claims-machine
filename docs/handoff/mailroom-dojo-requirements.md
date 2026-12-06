@@ -20,8 +20,13 @@ without being labelled by hand. Each item follows dojo's own workflow: claim it 
   `icm audit` fails any row that breaks this, and `manifest.json` reports `label_completeness`.
 - Every claim form and letter values all seven `insurance_claim/core@v4` fields.
 - Fed back as a prediction, the ground truth scores 1.0 under `mailroom_dojo.field_scoring` on the
-  mailroom-dataset profile and on the core v4 schema, with every value found in the text by the
-  audit (`tests/test_mailroom_dojo.py`).
+  mailroom-dataset profile and on the core v4 schema (`tests/test_mailroom_dojo.py`). That score
+  compares the prediction with the label. `verified_precision` there is dojo's rate when the
+  prediction matches the label; it does not prove every string occurs in `doc_text`. `icm audit`
+  checks ids, names, dates, amounts, denial reasons, supporting documents and checklist entries
+  against the text. Dojo's date grounder does not treat a year-first ISO date as present in the
+  document, so a date label can score while `verified_in_doc` is 0. The label keeps the ISO date,
+  which is what the spec requires; accepting that form is a change in dojo.
 - `icm export-hub` writes the Hub layout (`manifest.txt` with a `sha256 :` block, parquet shards);
   `mailroom_labels.importers.hub.build_hub` imports it with no row refused, no label unlabelled
   and every `content_sha256` verified (same test).
