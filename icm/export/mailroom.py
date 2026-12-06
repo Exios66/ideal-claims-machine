@@ -20,6 +20,7 @@ from ..audit.coverage import Coverage
 from ..classes import spec_for
 from ..config import GenConfig
 from ..generate import GeneratedClaim, generate
+from ..mail import foreign as foreign_mail
 from ..noise.text import REVIEW_CAUSE
 from ..scenarios import file_defects
 from ..schema import contract
@@ -365,6 +366,11 @@ def config_record(cfg: GenConfig) -> dict[str, Any]:
     for key in ("splits", "other_mail", "correspondence_mail"):
         if record.get(key) is None:
             record.pop(key, None)
+    # Rates added after datasets were published: left out at 0, so those datasets keep their record.
+    if not record.get("foreign_document_rate"):
+        record.pop("foreign_document_rate", None)
+    if "correspondence_mail" in record and not record["correspondence_mail"]["panning_seed_rate"]:
+        del record["correspondence_mail"]["panning_seed_rate"]
     return record
 
 
@@ -507,6 +513,7 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
             gen.claim, gen.documents, gen.layouts or [None] * len(gen.documents),
             gen.file or [{} for _ in gen.documents], rows, claim_file[0] if claim_file else None)
         lines["dfe"].extend(_dump(r) for r in attachments)
+        package_at = len(lines["packages"])
         lines["packages"].append(_dump(package))
         for bundle in bundles:
             lines["bundles_default"].append(_dump(bundle["default"]))
@@ -531,6 +538,13 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
                               gt["group_role"], row["extended"]["doc_kind"])
             coverage["|".join((gen.claim.lob, gen.decision.determination, gt["gt_fields"]["intent"],
                                gen.defect.kind if gen.defect else "clean"))] += 1
+        # Unrelated mail in the envelope: written after the claim file's own rows, listed by its package.
+        foreign = foreign_mail.foreign_for(cfg, gen.claim.index, package["matter_id"],
+                                           [d.group_role for d in gen.documents])
+        if foreign is not None:
+            package["foreign"] = [foreign_mail.package_entry(r)
+                                  for r in _mail_into(cfg, out, renderer, lines, hub_splits, [foreign])]
+            lines["packages"][package_at] = _dump(package)
     if cfg.other_mail is not None and cfg.other_mail.n_matters:
         from ..mail.other import generate_other
 
@@ -543,9 +557,12 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
 
 def _mail_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[str]], hub_splits: Counter[str],
                matters: Any) -> None:
-    """Non-claim mail (``icm.mail``), after the claims: its rows, renditions and set assignments."""
+    """Non-claim mail (``icm.mail``): its rows, renditions, set assignments and, for the bin's
+    stream and every document of class ``other`` wherever it arrived, its triage row. Returns the
+    rows written."""
     from . import mail
 
+    written = []
     for matter in matters:
         matter, noise = mail.degrade_mail(cfg, matter)
         rows = mail.mail_rows(cfg, matter, noise)
@@ -560,12 +577,14 @@ def _mail_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[s
                 lines[key].append(_dump(row[key]))
             gt = row["ground_truth"]
             hub_splits[gt["split"]] += 1
-            if matter.stream == "other":
-                lines["other_bin"].append(_dump(mail.triage_row(row)))
+            if matter.stream == "other" or gt["expected"] == "other":
+                lines.setdefault("other_bin", []).append(_dump(mail.triage_row(row)))
             if cfg.splits:
                 lines["split_assignments"].append(_dump(splits.assignment_row(
                     document_id=gt["document_id"], doc_class=gt["expected"], subclass=gt["expected_subclass"],
                     set_name=row["extended"]["set"], matter_id=gt["matter_id"], doc_text=row["default"]["doc_text"])))
+        written += rows
+    return written
 
 
 def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Counter[str],

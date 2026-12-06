@@ -445,3 +445,18 @@ def generate_other(cfg) -> Iterator[MailMatter]:
             docs[0].expect["calibration_group"] = "boundary_pair"
             docs.append(boundary.dunning_letter(cfg, mid, substream(cfg.seed, "other-pair", index), values, received))
         yield MailMatter("other", index, mid, received, docs)
+
+
+def document(kind: str, rng: random.Random, received: date, heldout: bool, owner_id: str,
+             expect: dict) -> MailDocument:
+    """One ``other`` document of ``kind``, for mail that arrives outside the ``other`` stream (a
+    foreign document in a claim's envelope, a panning seed in a thread). Its layout variant is
+    drawn from ``rng`` as the stream draws it (held-out-only variants for held-out matters only);
+    ``expect`` adds to the triage the kind calls for."""
+    variants = [v for v in VARIANTS.get(kind, (kind,)) if heldout or v not in HELDOUT_ONLY.get(kind, ())]
+    variant = rng.choice(variants)
+    layout, values = TEMPLATES[kind](Ctx(rng, received, variant))
+    label = label_with_spec(layout, OTHER, owner_id, "other_document", values)
+    return MailDocument(layout, label, OTHER.key, kind, {
+        "other_risk": "none", "variant": variant, "triage_action": values["triage_action"],
+        "reclaim_class": "none", **expect})

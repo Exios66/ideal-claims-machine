@@ -506,6 +506,36 @@ def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[s
         if detached != {r["document_id"] for r in rows if r["matter_id"] == package["matter_id"]
                         and r["disposition"] == "detach"}:
             findings.append(where + "detached documents differ from the DFE rows")
+    findings += _audit_foreign(packages, truth, extended)
+    return findings
+
+
+def _audit_foreign(packages: list[dict[str, Any]], truth: list[dict[str, Any]],
+                   extended: dict[str, dict[str, Any]]) -> list[str]:
+    """Foreign documents (``icm.mail.foreign``): each is of class ``other``, in its claim file's
+    set, flagged ``foreign_document`` and detached to the bin, and listed by exactly the package
+    of the claim file whose envelope it arrived in."""
+    findings: list[str] = []
+    listed = {m["document_id"]: (p["matter_id"], m) for p in packages for m in p.get("foreign", [])}
+    sets = {r["matter_id"]: extended.get(r["filename"], {}).get("set") for r in truth if r["group_role"] == "claim_form"}
+    arrived = {}
+    for row in truth:
+        expect = extended.get(row["filename"], {}).get("expectations", {})
+        if expect.get("calibration_group") != "foreign_document":
+            continue
+        arrived[row["document_id"]] = expect["arrived_with"]
+        where = f"{row['filename']}: foreign document "
+        if row["expected"] != "other":
+            findings.append(where + "is not of class other")
+        if (expect.get("flags"), expect.get("disposition"), expect.get("route_to")) != (
+                ["foreign_document"], "detach", "other"):
+            findings.append(where + "must be flagged foreign_document and detached to the other bin")
+        if extended[row["filename"]].get("set") != sets.get(expect["arrived_with"]):
+            findings.append(where + "is not in the set of the claim file it arrived with")
+        if row["document_id"] not in listed or listed[row["document_id"]][0] != expect["arrived_with"]:
+            findings.append(where + "is not listed by the package of the claim file it arrived with")
+    if set(listed) != set(arrived):
+        findings.append(f"packages list {len(listed)} foreign documents, the dataset holds {len(arrived)}")
     return findings
 
 
@@ -521,9 +551,11 @@ def audit_other_bin(root: Path, truth: list[dict[str, Any]]) -> list[str]:
     findings: list[str] = []
     rows = _read(root / "other_bin.jsonl")
     by_id = {r["document_id"]: r for r in rows}
-    mail = {r["document_id"]: r for r in truth if r["matter_id"].startswith("ICM-OTHER-")}
+    # The bin's own stream, and every document of class other wherever it arrived (a foreign
+    # document in a claim's envelope, a panning seed in a thread).
+    mail = {r["document_id"]: r for r in truth if r["matter_id"].startswith("ICM-OTHER-") or r["expected"] == "other"}
     if set(by_id) != set(mail) or len(by_id) != len(rows):
-        findings.append(f"other_bin.jsonl covers {len(by_id)} documents, the other stream wrote {len(mail)}")
+        findings.append(f"other_bin.jsonl covers {len(by_id)} documents, the dataset holds {len(mail)} for the bin")
     for doc_id, row in by_id.items():
         where = f"{row['filename']}: other_bin "
         gt = mail.get(doc_id)
@@ -543,8 +575,9 @@ def audit_other_bin(root: Path, truth: list[dict[str, Any]]) -> list[str]:
                 findings.append(where + "triage_action differs from the document's own label")
         elif (row["triage_action"], row["reclaim_class"]) != ("reclaim", gt["expected"]):
             findings.append(where + f"a {gt['expected']} document in the bin must be reclaimed to its class")
-        if row["calibration_group"] == "must_be_other" and gt["expected"] != "other":
-            findings.append(where + "must_be_other but not of class other")
+        if row["calibration_group"] in ("must_be_other", "foreign_document", "panning_seed") \
+                and gt["expected"] != "other":
+            findings.append(where + f"{row['calibration_group']} but not of class other")
         if row["calibration_group"] == "must_not_be_other" and gt["expected"] == "other":
             findings.append(where + "must_not_be_other but of class other")
     return findings

@@ -82,10 +82,12 @@ def collect(dataset: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
 
 def nested_packages(dataset: Path) -> dict[str, dict[str, Any]]:
     """The DFE's archive package per claim file (``packages.jsonl``): the claim form as the
-    parent, its attachments as nested relations, then the carrier's documents and the detached."""
+    parent, its attachments as nested relations, then the carrier's documents, the detached and any
+    foreign mail that arrived in the envelope."""
     if not (dataset / "packages.jsonl").exists():
         return {}
-    keep = ("document_id", "filename", "position", "attachment_kind", "group_role", "flags", "disposition")
+    keep = ("document_id", "filename", "position", "attachment_kind", "group_role", "flags", "disposition",
+            "other_kind", "after_position", "route_to")
     out = {}
     for package in _read(dataset / "packages.jsonl"):
         out[package["matter_id"]] = {
@@ -93,6 +95,8 @@ def nested_packages(dataset: Path) -> dict[str, dict[str, Any]]:
             "parent": {k: v for k, v in (package["parent"] or {}).items() if k in keep},
             **{key: [{k: v for k, v in m.items() if k in keep} for m in package[key]]
                for key in ("attachments", "correspondence", "carrier_documents", "detached")},
+            # Unrelated mail that arrived in the envelope, out of the package and to the bin.
+            "foreign": [{k: v for k, v in m.items() if k in keep} for m in package.get("foreign", [])],
         }
     return out
 

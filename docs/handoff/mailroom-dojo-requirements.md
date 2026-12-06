@@ -261,7 +261,8 @@ sets weighted 3 : 4 : 4 (dev, calibration, held-out):
   0.23 (corpus: none).
 - **The other bin:** about 120 / 160 / 155 `other` documents, invoices the largest share; 40 to 60
   must-not-be-other hard positives and 20 to 40 boundary pairs per set.
-- **Claim files** with file defects (conflicting, stray, duplicate attachments) for the DFE.
+- **Claim files** with file defects (conflicting, stray, duplicate attachments) and foreign
+  documents in their envelopes, for the DFE.
 
 `scripts/check.sh` generates it twice, compares, audits it and checks its floors and ceilings
 with `icm coverage --floor correspondence/dev=30 --floor correspondence/calibration=40 --floor
@@ -280,9 +281,19 @@ The asks:
 2. Decide the DFE (items 9 and 10) as an ADR. A draft in dojo's format is in
    [`adr-draft-digital-forensics-expert.md`](adr-draft-digital-forensics-expert.md).
 
-Not yet generated: an attachment interleaved with unrelated mail (`foreign_document`), and panning
-seeds (`other` kinds placed in the core-class streams for the DFE to catch). Both are specified
-and listed in the draft ADR.
+The balance set also carries the DFE's two hardest cases, in every set:
+
+- **Foreign documents** (`foreign_document_rate: 0.15`; 13 / 18 / 16): unrelated mail in a claim
+  file's envelope, labelled as class `other` in a matter of its own and the claim's set, listed
+  by the claim's package under `foreign` (`foreign_document`, `detach`, `route_to: other`, its
+  `after_position` in the envelope).
+- **Panning seeds** (`panning_seed_rate: 0.15`; 37 / 59 / 70): an `other` document inside a
+  correspondence thread that routing must leave in the bin.
+
+Both have triage rows in `other_bin.jsonl` and score 1.0 on the profile with the proposed `other`
+class (`tests/test_mailroom_dojo.py::test_foreign_documents_and_panning_seeds_score_perfectly_under_dojo`).
+The ask: score the DFE's `foreign_document` flag and detach against the package's `foreign`
+list, and report the `other` rate on `panning_seed` documents beside `must_be_other` recall.
 
 ## How the generator stays in step
 

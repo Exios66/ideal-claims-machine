@@ -1,0 +1,15 @@
+# Unrelated mail in claim envelopes (foreign documents: the DFE flags them foreign_document and
+# detaches them to the other bin) and panning seeds (other documents inside correspondence threads
+# that routing must leave in the bin), rendered, split into dev, calibration and held-out sets.
+dataset_name: ideal-claims-foreign-panning
+seed: 20261211
+as_of_date: 2026-12-01
+n_claims: 8
+lob_weights: {auto: 1, property: 1, liability: 1}
+renditions: [text, pdf, png]
+foreign_document_rate: 0.5
+correspondence_mail:
+  n_matters: 10
+  handwritten_rate: 0.2
+  panning_seed_rate: 0.5
+splits: {split_id: icm-v1}
