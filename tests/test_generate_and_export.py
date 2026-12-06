@@ -168,6 +168,15 @@ def test_a_selected_defect_is_never_silently_skipped():
         assert gen.defect is not None and gen.defect.kind == "below_deductible"
 
 
+def test_checklist_entries_are_printed_in_the_letter(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    truth = {r["filename"]: r for r in rows(tmp_path, "ground_truth.jsonl")}
+    for row in rows(tmp_path, "default.jsonl"):
+        checklist = decode_gt_fields(truth[row["filename"]]["gt_fields"])["claim_checklist"]
+        for entry in checklist:
+            assert entry in row["doc_text"], (row["filename"], entry)
+
+
 def test_the_last_redraw_is_kept_when_it_is_eligible(monkeypatch):
     calls = {"n": 0}
     real = generate_mod._selectable

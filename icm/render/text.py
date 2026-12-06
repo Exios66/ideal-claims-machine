@@ -125,6 +125,17 @@ def loss_notice(claim: Claim) -> DocumentLabel:
     return _label(b, claim, "loss_notice", "claim_form", values)
 
 
+def _checklist_line(code: str, peril_label: str, facts: dict) -> str | None:
+    """A checklist entry the letter also prints, or nothing when the page does not evidence it."""
+    if code == "R_EXCLUSION":
+        return f"Exclusions Cited: {peril_label}"
+    if code == "R_LATE_NOTICE":
+        return f"Timely Notice: reported {facts['delay']} days after the loss"
+    if code == "R_BELOW_DEDUCTIBLE":
+        return f"Deductible: {facts['deductible']}"
+    return None
+
+
 def determination_letter(claim: Claim, decision: Decision) -> DocumentLabel:
     line = ref.LINES[claim.lob]
     peril = line.peril(claim.loss.peril)
@@ -170,10 +181,13 @@ def determination_letter(claim: Claim, decision: Decision) -> DocumentLabel:
     reasons: list[str] = []
     documents: list[str] = []
     if decision.determination in ("approved", "partial"):
-        b.line(f"Policy Limit: {money(cov.limit_cents)}")
-        b.line(f"Deductible: {money(cov.deductible_cents)}")
+        # The checklist entry is the line itself, so the label quotes the page.
+        limit = f"Policy Limits: {money(cov.limit_cents)}"
+        deductible = f"Deductible: {money(cov.deductible_cents)}"
+        b.field("claim_checklist", limit).line()
+        b.field("claim_checklist", deductible).line()
         b.line(f"Amount Payable: {money(decision.payable_cents)}")
-        checklist += [f"Policy Limits: {money(cov.limit_cents)}", f"Deductible: {money(cov.deductible_cents)}"]
+        checklist += [limit, deductible]
     if decision.determination in ("denied", "partial"):
         b.line()
         b.line("Reasons:")
@@ -181,14 +195,10 @@ def determination_letter(claim: Claim, decision: Decision) -> DocumentLabel:
             sentence = ref.REASONS[code][1].format(**facts)
             b.add("  - ").field("denial_reasons", sentence).line()
             reasons.append(sentence)
-            if code == "R_EXCLUSION":
-                checklist.append(f"Exclusions Cited: {peril.label}")
-            elif code == "R_LATE_NOTICE":
-                checklist.append(f"Timely Notice: reported {facts['delay']} days after the loss")
-            elif code == "R_BELOW_DEDUCTIBLE":
-                checklist.append(f"Deductible: {facts['deductible']}")
-            elif code == "R_OVER_LIMIT":
-                pass  # the limit is already stated above
+            extra = _checklist_line(code, peril.label, facts)
+            if extra:
+                b.field("claim_checklist", extra).line()
+                checklist.append(extra)
     if decision.determination == "pending":
         b.line()
         if "R_DOCS_MISSING" in decision.reasons:
@@ -198,7 +208,10 @@ def determination_letter(claim: Claim, decision: Decision) -> DocumentLabel:
                     text = ref.ATTACHMENT_LABELS[a.kind]
                     b.add("  - ").field("supporting_documents", text).line()
                     documents.append(text)
-            checklist.append(f"Proof Of Loss: outstanding - {', '.join(documents)}")
+            if documents:
+                outstanding = f"Proof Of Loss: outstanding - {', '.join(documents)}"
+                b.field("claim_checklist", outstanding).line()
+                checklist.append(outstanding)
         if "R_SIU_REFERRAL" in decision.reasons:
             b.line("This claim has been referred for further review. An investigator may contact you for a statement.")
     b.line()
