@@ -18,6 +18,7 @@ its documents' PDFs in order; its pages are their page images.
 from __future__ import annotations
 
 import io
+import json
 from typing import Any
 
 from ..schema import contract
@@ -104,8 +105,22 @@ def merge_labels(kind: str, documents: list[DocumentLabel], ranges: list[tuple[i
                         printed.append(p)
                         canonical.append(c)
         elif populated:
-            doc, _ = populated[-1] if name in LATEST_WINS else populated[0]
-            value = doc.fields[name].value
+            if name in LATEST_WINS:
+                value = populated[-1][0].fields[name].value
+            else:
+                # Documents can disagree (a claimant misstated a field): the package states what
+                # most of them say; a tie between different values is ambiguous.
+                votes: dict[str, int] = {}
+                for doc, _ in populated:
+                    key = json.dumps(doc.fields[name].value, sort_keys=True)
+                    votes[key] = votes.get(key, 0) + 1
+                top = max(votes.values())
+                leaders = [k for k, n in votes.items() if n == top]
+                if len(leaders) > 1:
+                    fields[name] = FieldLabel(value=[] if name in contract.LIST_FIELDS else None,
+                                              presence="pending_annotation", status="ambiguous")
+                    continue
+                value = json.loads(leaders[0])
             for other, start in populated:
                 if other.fields[name].value == value:
                     statuses.append(other.fields[name].status)
@@ -125,7 +140,8 @@ def merge_labels(kind: str, documents: list[DocumentLabel], ranges: list[tuple[i
         elif name in contract.LIST_FIELDS:
             status = "degraded" if "degraded" in statuses or lost else "clear"
         else:
-            status = "clear" if not statuses or "clear" in statuses else "degraded"
+            status = ("clear" if not statuses or "clear" in statuses
+                      else "misstated" if "misstated" in statuses else "degraded")
         fields[name] = FieldLabel(
             value=[] if empty and name in contract.LIST_FIELDS else value,
             presence="schema_documented_absence" if empty else "populated",
