@@ -19,10 +19,10 @@ from .. import __version__
 from ..audit.coverage import Coverage
 from ..config import GenConfig
 from ..generate import GeneratedClaim, generate
+from ..noise.text import REVIEW_CAUSE
 from ..schema import contract
 from ..schema.labels import DocumentLabel
 
-QUALITY_GRADE = "T0"  # clean text; degraded grades arrive with the noise phase
 IMAGE_GRADE = "Q1"  # born-digital page images; scanned grades arrive with the noise phase
 
 
@@ -108,13 +108,33 @@ def decode_gt_fields(gt_fields: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, Any]]]:
+def degrade_claim(cfg: GenConfig, gen: GeneratedClaim) -> tuple[GeneratedClaim, list[dict[str, Any]]]:
+    """The claim's documents at ``cfg.text_grade`` and one noise record per document. The
+    noise draws from its own stream, so every grade holds the same claims and documents."""
+    from dataclasses import replace
+
+    from ..noise.text import apply_grade
+    from ..rng import substream
+
+    docs, records = [], []
+    for position, doc in enumerate(gen.documents):
+        rng = substream(cfg.seed, "text-noise", cfg.text_grade, gen.claim.index, position)
+        noisy, record = apply_grade(doc, cfg.text_grade, rng, cfg.as_of_date.isoformat())
+        docs.append(noisy)
+        records.append(record)
+    return replace(gen, documents=docs), records
+
+
+def rows_for(cfg: GenConfig, gen: GeneratedClaim,
+             noise: list[dict[str, Any]] | None = None) -> list[dict[str, dict[str, Any]]]:
     claim, decision = gen.claim, gen.decision
+    noise = noise or [None] * len(gen.documents)
     matter = matter_of(cfg, claim.index)
     names = [filename_of(cfg, claim.index, d.doc_kind) for d in gen.documents]
     ids = [document_id(n) for n in names]
     rows = []
-    for position, (doc, filename, doc_id) in enumerate(zip(gen.documents, names, ids), start=1):
+    for position, (doc, filename, doc_id, record) in enumerate(zip(gen.documents, names, ids, noise), start=1):
+        review = bool(record and record["review_expected"])
         metadata = {
             "category": claim.lob,
             "peril": claim.loss.peril,
@@ -126,7 +146,7 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "source_dataset": contract.SOURCE_CORPUS,
             "icm_claim_id": claim.claim_id,
             "icm_doc_kind": doc.doc_kind,
-            "icm_quality_grade": QUALITY_GRADE,
+            "icm_quality_grade": cfg.text_grade,
         }
         # The outcome, its reasons and the defect are answers: they go in the sidecar, never in
         # the metadata a pipeline is given.
@@ -146,9 +166,9 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "source_filename": filename,
             "source_revision": __version__,
             "expected_specialist": contract.SPECIALIST,
-            "expected_stage": "archived",
-            "review_expected": "false",
-            "review_reason": "",
+            "expected_stage": "review" if review else "archived",
+            "review_expected": "true" if review else "false",
+            "review_reason": record["review_reason"] if review else "",
             "retry_expected": "false",
             "expected_post_retry_state": "",
             "annotation_source": contract.SOURCE_CORPUS,
@@ -173,12 +193,14 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "filename": filename,
             "claim_id": claim.claim_id,
             "doc_kind": doc.doc_kind,
-            "quality_grade": QUALITY_GRADE,
+            "quality_grade": cfg.text_grade,
             "determination": decision.determination,
             "reasons": list(decision.reasons),
             "defect": gen.defect.kind if gen.defect else "",
             "fields": {n: l.model_dump(mode="json") for n, l in doc.fields.items()},
         }
+        if record is not None and cfg.text_grade != "T0":
+            extended["text_noise"] = record
         rows.append({"default": default, "ground_truth": ground_truth, "extended": extended})
     return rows
 
@@ -203,6 +225,7 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
         subject = (f"{'Claim submission' if kind == 'claim_submission' else 'Claim file'} for {line_title} claim "
                    f"{claim.claim_number}: {len(docs)} documents, " + ", ".join(d.doc_kind.replace('_', ' ') for d in docs) + ".")
         fields = bundles.merge_labels(kind, docs, ranges, subject, text)
+        lost_core = [n for n in contract.CORE_FIELDS if fields[n].presence == "pending_annotation"]
         label = DocumentLabel(claim_id=claim.claim_id, doc_kind=kind, group_role=kind, doc_text=text, fields=fields)
         filename = filename_of(cfg, claim.index, kind)
         doc_id = document_id(filename)
@@ -218,7 +241,7 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
             "source_dataset": contract.SOURCE_CORPUS,
             "icm_claim_id": claim.claim_id,
             "icm_doc_kind": kind,
-            "icm_quality_grade": QUALITY_GRADE,
+            "icm_quality_grade": cfg.text_grade,
             "icm_bundle_documents": str(len(docs)),
         }
         default = {"filename": filename, "doc_text": text, "prompt": "", "metadata": metadata}
@@ -237,6 +260,10 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
             "group_role": kind,
             "thread_position": "0",
             "thread_size": str(len(docs)),
+            # A package is complete if any of its documents still states each core field.
+            "expected_stage": "review" if lost_core else "archived",
+            "review_expected": "true" if lost_core else "false",
+            "review_reason": REVIEW_CAUSE if lost_core else "",
             "related_document_ids": [m["document_id"] for m in members],
         }
         composition: dict[str, Any] = {
@@ -349,7 +376,8 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
         if gen.defect:
             lines["defects"].append(_dump(gen.defect.model_dump(mode="json")))
         axes.add_claim(gen.claim.lob, gen.decision.determination, gen.defect.kind if gen.defect else "clean")
-        rows = rows_for(cfg, gen)
+        gen, noise = degrade_claim(cfg, gen)
+        rows = rows_for(cfg, gen, noise)
         records = write_renditions(cfg, gen, rows, renderer, out) if renderer is not None else None
         if records is not None:
             lines["renditions"].extend(_dump(r) for r in records)
@@ -409,5 +437,6 @@ def _label_completeness(truth_lines: list[str]) -> dict[str, Any]:
         "needs_annotation": total - decided,
         "presence_codes": dict(sorted(codes.items())),
         "annotation_method": "synthetic",
-        "note": "Labels are assigned by the generator when each value is printed; none needs annotation.",
+        "note": ("Labels are assigned by the generator when each value is printed; none needs annotation. "
+                 "A pending_annotation field is one text noise made unreadable: it is left unscored on purpose."),
     }

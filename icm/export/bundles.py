@@ -60,18 +60,32 @@ def bundle_text(documents: list[DocumentLabel]) -> tuple[str, list[tuple[int, in
     return "".join(parts), ranges
 
 
-def _shifted(label: FieldLabel, offset: int) -> tuple[list[tuple[int, int]], list[str]]:
-    return [(s + offset, e + offset) for s, e in label.spans], list(label.as_printed)
+def _shifted(label: FieldLabel, offset: int) -> tuple[list[tuple[int, int]], list[str], list[str]]:
+    """The label's spans moved by ``offset``, what each prints, and what each printed when clean."""
+    return ([(s + offset, e + offset) for s, e in label.spans], list(label.as_printed),
+            list(label.canonical or label.as_printed))
 
 
 def merge_labels(kind: str, documents: list[DocumentLabel], ranges: list[tuple[int, int]],
                  subject: str, text: str) -> dict[str, FieldLabel]:
-    """The bundle's 17 fields from its documents' labels (see the module docstring)."""
+    """The bundle's 17 fields from its documents' labels (see the module docstring).
+
+    Under text noise (spec section 9) a document may have lost a field (``pending_annotation``):
+    the bundle states it if another document still does, except for the determination and
+    denial reasons, which are the latest document's to state, readable or not.
+    """
     fields: dict[str, FieldLabel] = {}
     for name in contract.FIELD_TYPES:
         populated = [(d, start) for d, (start, _) in zip(documents, ranges) if d.fields[name].presence == "populated"]
+        lost = [d for d in documents if d.fields[name].presence == "pending_annotation"]
         spans: list[tuple[int, int]] = []
         printed: list[str] = []
+        canonical: list[str] = []
+        statuses: list[str] = []
+        if name in LATEST_WINS:
+            stating = [d for d in documents if d.fields[name].presence in ("populated", "pending_annotation")]
+            if stating and stating[-1].fields[name].presence == "pending_annotation":
+                populated = []
         if name == "intent":
             value: Any = BUNDLE_INTENT[kind]
         elif name == "subject_matter":
@@ -83,27 +97,40 @@ def merge_labels(kind: str, documents: list[DocumentLabel], ranges: list[tuple[i
             if name == "keywords":
                 value = value[:MAX_KEYWORDS]
             for doc, start in populated:
-                label = doc.fields[name]
-                for (s, e), p in zip(*_shifted(label, start)):
-                    if p in value:  # spans of a value the bundle keeps
+                statuses.append(doc.fields[name].status)
+                for (s, e), p, c in zip(*_shifted(doc.fields[name], start)):
+                    if c in value:  # spans of a value the bundle keeps
                         spans.append((s, e))
                         printed.append(p)
+                        canonical.append(c)
         elif populated:
             doc, _ = populated[-1] if name in LATEST_WINS else populated[0]
             value = doc.fields[name].value
             for other, start in populated:
                 if other.fields[name].value == value:
-                    s, p = _shifted(other.fields[name], start)
+                    statuses.append(other.fields[name].status)
+                    s, p, c = _shifted(other.fields[name], start)
                     spans += s
                     printed += p
+                    canonical += c
         else:
             value = None
         empty = value is None or value == []
+        if empty and lost:
+            fields[name] = FieldLabel(value=[] if name in contract.LIST_FIELDS else None,
+                                      presence="pending_annotation", status="unreadable")
+            continue
+        if empty:
+            status = "absent"
+        elif name in contract.LIST_FIELDS:
+            status = "degraded" if "degraded" in statuses or lost else "clear"
+        else:
+            status = "clear" if not statuses or "clear" in statuses else "degraded"
         fields[name] = FieldLabel(
             value=[] if empty and name in contract.LIST_FIELDS else value,
             presence="schema_documented_absence" if empty else "populated",
-            status="absent" if empty else "clear",
-            spans=spans, as_printed=printed,
+            status=status, spans=spans, as_printed=printed,
+            canonical=canonical if canonical != printed else [],
         )
         assert all(text[s:e] == p for (s, e), p in zip(spans, printed)), (kind, name)
     return fields
