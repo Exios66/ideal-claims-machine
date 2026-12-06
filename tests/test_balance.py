@@ -75,3 +75,27 @@ def test_a_ceiling_binds_only_the_classes_it_names(balance):
     # other.reclaim_class is "none" on every true other document, by design
     assert any(f.startswith("other.reclaim_class") for f in coverage(balance, max_dominant=0.9)["failures"])
     assert coverage(balance, max_dominant={"correspondence": 0.9})["failures"] == []
+
+
+@pytest.mark.parametrize("spec, kind", [(["nan"], float), (["1.5"], float), (["-0.1"], float),
+                                        (["correspondence=nan"], float), (["inf"], float),
+                                        (["-3"], int), (["other=-1"], int), (["2.5"], int)])
+def test_impossible_floors_and_ceilings_are_refused(spec, kind):
+    with pytest.raises(ValueError):
+        parse_floors(spec, kind)
+
+
+@pytest.mark.parametrize("limits", [{"max_dominant": float("nan")}, {"max_dominant": 1.5},
+                                    {"max_dominant": {"correspondence": -0.1}}, {"floor": -3},
+                                    {"floor": {"other": -1}}])
+def test_coverage_refuses_impossible_limits(balance, limits):
+    with pytest.raises(ValueError):
+        coverage(balance, **limits)
+
+
+def test_the_cli_refuses_a_nan_ceiling(balance, capsys):
+    from icm.cli import main
+
+    with pytest.raises(SystemExit) as exit_:
+        main(["coverage", str(balance), "--max-dominant", "nan"])
+    assert exit_.value.code == 2 and "ceiling" in capsys.readouterr().err

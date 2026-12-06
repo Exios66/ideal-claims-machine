@@ -96,8 +96,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "coverage":
         from .audit.balance import coverage, parse_floors
 
-        floor = parse_floors(args.floor) if args.floor else 0
-        ceiling = parse_floors(args.max_dominant, float) if args.max_dominant else None
+        try:
+            floor = parse_floors(args.floor) if args.floor else 0
+            ceiling = parse_floors(args.max_dominant, float) if args.max_dominant else None
+        except ValueError as e:
+            parser.error(f"coverage: {e}")
         report = coverage(args.dataset, args.baseline, floor=floor, max_dominant=ceiling)
         print(json.dumps(report, indent=2))
         return 1 if report["failures"] else 0
