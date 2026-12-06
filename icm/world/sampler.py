@@ -11,6 +11,9 @@ from datetime import date, timedelta
 from ..schema.world import Attachment, Claim, Coverage, LineItem, Loss, Party, Policy
 from . import reference as ref
 
+#: Claim serials are six digits from a bijection of the index, so at most this many claims per run.
+MAX_CLAIMS = 900_000
+
 
 _AREA_CODES = [n for n in range(205, 990) if n % 100 != 11]
 
@@ -48,10 +51,12 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
     date_filed = date_of_loss + timedelta(days=rng.randint(0, 20))
     decision_date = min(as_of, date_filed + timedelta(days=rng.randint(3, 30)))
 
-    # Claim serials are a bijection of the index, so claim numbers never collide.
+    # Claim serials are a bijection of the index on [0, MAX_CLAIMS), so claim numbers never collide.
+    if not 0 <= index < MAX_CLAIMS:
+        raise ValueError(f"claim index {index} is outside the serial range [0, {MAX_CLAIMS})")
     year = date_filed.year
     codes = {"y": year, "y2": year % 100, "L": line.code}
-    claim_number = claim_pattern.format(**codes, n=(index * 7919) % 900_000 + 100_000)
+    claim_number = claim_pattern.format(**codes, n=(index * 7919) % MAX_CLAIMS + 100_000)
     policy_number = policy_pattern.format(**codes, n=rng.randint(1_000_000, 9_999_999))
 
     limit = rng.choice(line.limits) * 100
@@ -73,12 +78,7 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
 
     items = build_items(rng, peril, limit, deductible)
     attachments = build_attachments(rng, line, peril)
-    report_number = None
-    if any(a.kind in ("police_report", "fire_report") for a in attachments):
-        report_number = f"{rng.choice(('PR', 'IR', 'CAD'))}-{date_of_loss.year}-{rng.randint(10000, 99999)}"
-        for a in attachments:
-            if a.kind in ("police_report", "fire_report"):
-                a.reference = report_number
+    report_number = assign_report_number(rng, attachments, date_of_loss)
 
     return Claim(
         claim_id=f"ICM-{index:06d}", index=index, claim_number=claim_number, lob=lob, policy=policy,
@@ -115,3 +115,17 @@ def _rescale(items: list[LineItem], target: int) -> list[LineItem]:
 def build_attachments(rng: random.Random, line: ref.Line, peril: ref.Peril) -> list[Attachment]:
     kinds = list(dict.fromkeys((*line.base_documents, *peril.extra_documents)))
     return [Attachment(kind=k, required=True) for k in kinds]
+
+
+AUTHORITY_REPORTS = ("police_report", "fire_report")
+
+
+def assign_report_number(rng: random.Random, attachments: list[Attachment], date_of_loss: date) -> str | None:
+    """Number the authority report among ``attachments``, if there is one, and return it."""
+    if not any(a.kind in AUTHORITY_REPORTS for a in attachments):
+        return None
+    number = f"{rng.choice(('PR', 'IR', 'CAD'))}-{date_of_loss.year}-{rng.randint(10000, 99999)}"
+    for a in attachments:
+        if a.kind in AUTHORITY_REPORTS:
+            a.reference = number
+    return number

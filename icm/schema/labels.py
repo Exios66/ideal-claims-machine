@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,8 +14,8 @@ class FieldLabel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     value: Any = None
-    presence: str = "populated"
-    status: str = "clear"
+    presence: Literal["populated", "schema_documented_absence", "pending_annotation", "not_applicable"] = "populated"
+    status: Literal["clear", "degraded", "misstated", "ambiguous", "unreadable", "absent"] = "clear"
     #: Character spans ``[start, end)`` in ``doc_text`` where the value is printed.
     spans: list[tuple[int, int]] = Field(default_factory=list)
     as_printed: list[str] = Field(default_factory=list)
