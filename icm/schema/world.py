@@ -84,6 +84,9 @@ class Claim(_Model):
     attachments: list[Attachment]
     prior_claims_12m: int = 0
     duplicate_of: str | None = None
+    #: Line-specific Layer B facts the documents print (vehicle, employer details, beneficiary,
+    #: trip, and the people and businesses behind each attachment). The rules never read them.
+    details: dict[str, str] = {}
 
     @property
     def claimed_cents(self) -> int:
