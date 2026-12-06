@@ -208,3 +208,24 @@ def test_a_list_fact_shown_in_part_names_its_lost_items():
     (listed,) = [f for f in found if f["name"] == fact.name]
     assert listed["value"] == ["Ada Quill"]
     assert lost == [f"{fact.name}[1]"]
+
+
+def test_a_conflict_on_a_field_without_a_flag_is_found(dataset, tmp_path):
+    """Regression (#11 review): a conflict's flag comes from its field, and a field with no flag
+    skipped the check, so a conflict row could lose its flag and still audit clean."""
+    copy = tmp_path / "copy"
+    shutil.copytree(dataset, copy)
+    rows = _read(copy / "extended.jsonl")
+    row = next(r for r in rows if r.get("file_defect", {}).get("file_defect") == "conflict")
+    row["file_defect"]["field"] = "policy_number"
+    (copy / "extended.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+    lines = _read(copy / "dfe.jsonl")
+    next(r for r in lines if r["filename"] == row["filename"])["flags"] = []
+    (copy / "dfe.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in lines))
+    assert f"{row['filename']}: dfe the conflict on 'policy_number' has no forensic flag" in audit(copy)
+
+
+def test_every_field_a_conflict_can_name_has_its_flag():
+    from icm.scenarios.file_defects import CONFLICT_FIELDS
+
+    assert set(CONFLICT_FIELDS) == set(spec.CONFLICT_FLAGS)
