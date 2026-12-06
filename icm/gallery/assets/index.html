@@ -98,6 +98,9 @@ const human = s => String(s || "").replace(/_/g, " ");
 const S = D.summary, docs = D.docs;
 const files = [...new Map(docs.map(d => [d.matter, null])).keys()].map(m => docs.filter(d => d.matter === m));
 const fieldOf = (d, n) => (d.fields.find(f => f.name === n) || {}).value;
+// The claim number of a claim file: from the first document that states one (a cover letter is
+// sent before a number is assigned, so it may not be the first document).
+const claimNo = f => (f.map(d => fieldOf(d, "claim_number")).find(v => v !== null && v !== "" && v !== undefined)) || "no claim number";
 const L = S.labels || {};
 
 document.getElementById("title").textContent =
@@ -139,7 +142,7 @@ function render() {
     const d = f[0];
     const thumbs = f.slice(0, 2).map(x => `<img loading="lazy" alt="First page of ${esc(human(x.doc_kind))}" src="${esc(x.images[0].thumb)}">`).join("");
     return `<button class="card" type="button" data-i="${i}"><div class="thumbs">${thumbs}</div>
-      <h3>${esc(fieldOf(d, "claim_number"))}</h3><p>${esc(human(d.line))} · ${esc(human(d.peril))} · ${f.length} documents</p>
+      <h3>${esc(claimNo(f))}</h3><p>${esc(human(d.line))} · ${esc(human(d.peril))} · ${f.length} documents</p>
       <p>${esc(d.carrier)}</p><span class="badge ${esc(d.determination)}">${esc(d.determination)}${d.defect ? " · " + esc(human(d.defect)) : ""}</span></button>`;
   }).join("") : `<p class="empty">No claim file matches these filters.</p>`;
 }
@@ -154,7 +157,7 @@ let cur = 0, curDoc = 0;
 function open(i, j) {
   cur = (i + shown.length) % shown.length; curDoc = j;
   const f = shown[cur], d = f[curDoc];
-  document.getElementById("vTitle").textContent = `${fieldOf(f[0], "claim_number")} · ${human(d.doc_kind)}`;
+  document.getElementById("vTitle").textContent = `${claimNo(f)} · ${human(d.doc_kind)}`;
   document.getElementById("tabs").innerHTML = f.map((x, k) =>
     `<button type="button" aria-pressed="${k === curDoc}" data-k="${k}">${k + 1}. ${esc(human(x.doc_kind))}</button>`).join("");
   document.getElementById("pages").innerHTML = d.images.map((im, n) =>
@@ -165,7 +168,12 @@ function open(i, j) {
     ["Review", d.review], ["Split", d.split], ["Outcome", `${d.determination}${d.reasons.length ? " (" + d.reasons.join(", ") + ")" : ""}`],
     ["Defect", d.defect || "none"], ["Document id", d.id]];
   const show = v => Array.isArray(v) ? (v.length ? v.map(x => `<div>• ${esc(x)}</div>`).join("") : "[ ]") : (v === null || v === "" ? "null" : esc(v));
+  const pkgs = ((window.ICM_DATA.packages || {})[d.matter] || []).map(p => {
+    const name = `${esc(human(p.kind))} (${p.size} documents)`;
+    return `<li>${p.pdf ? `<a href="${esc(p.pdf)}">${name}</a>` : name}: ${p.documents.map(k => esc(human(k))).join(", ")}</li>`;
+  }).join("");
   document.getElementById("labels").innerHTML =
+    (pkgs ? `<p class="note">Claim packages, each read as one input:</p><ul class="pkgs">${pkgs}</ul>` : "") +
     `<dl class="meta">${meta.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
      <table><thead><tr><th>Field</th><th>Label</th><th>Presence</th></tr></thead><tbody>${
       d.fields.map(f2 => `<tr><td>${esc(f2.name)}</td><td class="v">${show(f2.value)}</td><td class="pres ${esc(f2.presence)}">${esc(human(f2.presence))}</td></tr>`).join("")
