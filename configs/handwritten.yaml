@@ -1,0 +1,13 @@
+# Handwritten correspondence beside typed threads: about half of the letters, demands, memo
+# replies and notes (`other`) written by hand on lined paper, notecards and memo pads, rendered
+# so the hand shows. One hand is drawn only for held-out matters. Raise the image grade
+# (--image-grade Q3) to have OCR read the hand, with the labels following what it read.
+dataset_name: ideal-claims-handwritten
+seed: 20261209
+as_of_date: 2026-12-01
+n_claims: 2
+renditions: [text, pdf, png]
+correspondence_mail:
+  n_matters: 24
+  handwritten_rate: 0.5
+splits: {split_id: icm-v1}

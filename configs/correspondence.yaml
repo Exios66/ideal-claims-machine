@@ -9,4 +9,5 @@ n_claims: 60
 lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1}
 correspondence_mail:
   n_matters: 240
+  handwritten_rate: 0.2   # letters, demands, memos and notes written by hand
 splits: {split_id: icm-v1}

@@ -64,6 +64,10 @@ icm export-hub "$out/corr-a" --out "$out/corr-hub" >/dev/null
 icm coverage "$out/corr-a" --floor 3 --max-dominant 0.9 >/dev/null
 twice corr-t3 --config configs/correspondence.yaml --text-grade T3
 
+echo "== handwritten correspondence (lined paper, notecards, memo pads), born-digital and scanned: deterministic, conform"
+twice hand --config configs/handwritten.yaml
+twice hand-q3 --config configs/handwritten.yaml --correspondence 8 --image-grade Q3
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null
