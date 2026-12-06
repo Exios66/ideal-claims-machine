@@ -41,6 +41,12 @@ MAX_KEYWORDS = 8
 LATEST_WINS = ("coverage_determination", "denial_reasons")
 
 
+def silent(label: DocumentLabel) -> DocumentLabel:
+    """``label`` stating nothing: a document in the package that is no evidence for its claim."""
+    absent = FieldLabel(value=None, presence="schema_documented_absence", status="absent")
+    return label.model_copy(update={"fields": {n: absent for n in label.fields}})
+
+
 def members(kind: str, documents: list[DocumentLabel]) -> list[int]:
     """Positions of the documents a bundle of ``kind`` holds, in arrival order."""
     if kind == "claim_file":

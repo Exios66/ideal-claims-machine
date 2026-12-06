@@ -20,6 +20,7 @@ from ..audit.coverage import Coverage
 from ..config import GenConfig
 from ..generate import GeneratedClaim, generate
 from ..noise.text import REVIEW_CAUSE
+from ..scenarios import file_defects
 from ..schema import contract
 from ..schema.labels import DocumentLabel
 
@@ -149,7 +150,8 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
     claim, decision = gen.claim, gen.decision
     noise = noise or [None] * len(gen.documents)
     matter = matter_of(cfg, claim.index)
-    names = [filename_of(cfg, claim.index, d.doc_kind) for d in gen.documents]
+    flags = gen.file or [{} for _ in gen.documents]
+    names = [filename_of(cfg, claim.index, f.get("name_kind", d.doc_kind)) for d, f in zip(gen.documents, flags)]
     ids = [document_id(n) for n in names]
     rows = []
     content = gen.content or [{}] * len(gen.documents)
@@ -157,6 +159,9 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             zip(gen.documents, names, ids, noise, content), start=1):
         # Review if what the claimant wrote, or what the text or scan lost, leaves it short.
         reasons = [r["review_reason"] for r in (written, record) if r and r.get("review_expected")]
+        flag = flags[position - 1]
+        if file_defects.routes_to_review(flag):  # it contradicts the rest of the file
+            reasons.insert(0, file_defects.REVIEW_CAUSE)
         review = bool(reasons)
         metadata = {
             "category": claim.lob,
@@ -225,6 +230,8 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
         layout = gen.layouts[position - 1] if gen.layouts else None
         if layout is not None and layout.entities:
             extended["attachment_entities"] = layout.entities
+        if flag:
+            extended["file_defect"] = {k: v for k, v in flag.items() if k != "name_kind"}
         if written and written.get("fields"):
             extended["content_noise"] = written
         if record is not None and cfg.image_grade != "Q1":
@@ -251,10 +258,14 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
         picked = bundles.members(kind, gen.documents)
         docs = [gen.documents[i] for i in picked]
         text, ranges = bundles.bundle_text(docs)
+        flags = gen.file or [{} for _ in gen.documents]
+        conflicted = any(file_defects.routes_to_review(flags[i]) for i in picked)
         line_title = claim.lob.replace("_", " ")
         subject = (f"{'Claim submission' if kind == 'claim_submission' else 'Claim file'} for {line_title} claim "
                    f"{claim.claim_number}: {len(docs)} documents, " + ", ".join(d.doc_kind.replace('_', ' ') for d in docs) + ".")
-        fields = bundles.merge_labels(kind, docs, ranges, subject, text)
+        # A stray document is in the package's text, but it is no evidence for this claim.
+        voters = [bundles.silent(d) if flags[i].get("file_defect") == "stray" else d for i, d in zip(picked, docs)]
+        fields = bundles.merge_labels(kind, voters, ranges, subject, text)
         lost_core = [n for n in contract.CORE_FIELDS if fields[n].presence == "pending_annotation"]
         label = DocumentLabel(claim_id=claim.claim_id, doc_kind=kind, group_role=kind, doc_text=text, fields=fields)
         filename = filename_of(cfg, claim.index, kind)
@@ -291,9 +302,10 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
             "thread_position": "0",
             "thread_size": str(len(docs)),
             # A package is complete if any of its documents still states each core field.
-            "expected_stage": "review" if lost_core else "archived",
-            "review_expected": "true" if lost_core else "false",
-            "review_reason": REVIEW_CAUSE if lost_core else "",
+            # A package whose documents contradict each other goes to review too.
+            "expected_stage": "review" if lost_core or conflicted else "archived",
+            "review_expected": "true" if lost_core or conflicted else "false",
+            "review_reason": file_defects.REVIEW_CAUSE if conflicted else REVIEW_CAUSE if lost_core else "",
             "related_document_ids": [m["document_id"] for m in members],
         }
         composition: dict[str, Any] = {
@@ -409,6 +421,8 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     keys = ["default", "ground_truth", "extended", "claims", "defects"]
+    if cfg.file_defect_rate:
+        keys.append("file_defects")
     if cfg.bundles:
         keys += ["bundles_default", "bundles_ground_truth", "bundles"]
     if "pdf" in cfg.renditions:
@@ -435,6 +449,9 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
                                       "decision": gen.decision.model_dump(mode="json")}))
         if gen.defect:
             lines["defects"].append(_dump(gen.defect.model_dump(mode="json")))
+        if gen.file_defect is not None:
+            lines["file_defects"].append(_dump({"claim_id": gen.claim.claim_id,
+                                                "matter_id": matter_of(cfg, gen.claim.index), **gen.file_defect}))
         axes.add_claim(gen.claim.lob, gen.decision.determination, gen.defect.kind if gen.defect else "clean")
         gen, noise = degrade_claim(cfg, gen)
         rows = rows_for(cfg, gen, noise)
