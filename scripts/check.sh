@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Local verification: this repository does not use GitHub Actions. Run from the repository root
+# in an environment with the extras installed:
+#
+#   pip install -e ".[dev,hub,render]" && python -m playwright install chromium
+#   apt-get install tesseract-ocr          # scanned image grades
+#   ICM_MAILROOM_DOJO_SRC=<mailroom-dojo checkout at contract.MAILROOM_DOJO_COMMIT>  # dojo checks
+#
+# Each check generates a dataset twice and diffs the outputs (determinism), then audits it.
+set -euo pipefail
+out="${1:-out/check}"
+rm -rf "$out"
+mkdir -p "$out"
+
+twice() {  # twice <name> <icm generate args...>
+  local name=$1; shift
+  icm generate "$@" --out "$out/$name-a" >/dev/null
+  icm generate "$@" --out "$out/$name-b" >/dev/null
+  diff -r "$out/$name-a" "$out/$name-b"
+  icm audit "$out/$name-a"
+}
+
+echo "== tests"
+pytest -rs
+
+echo "== smoke set: deterministic, conforms, exports to the Hub layout"
+twice smoke --config configs/smoke.yaml
+icm export-hub "$out/smoke-a" --out "$out/hub-a" >/dev/null
+icm export-hub "$out/smoke-b" --out "$out/hub-b" >/dev/null
+diff -r "$out/hub-a" "$out/hub-b"
+
+echo "== phase 3 set: every required coverage value, deterministic"
+twice p3 --config configs/phase3.yaml
+icm export-hub "$out/p3-a" --bundles --out "$out/p3-hub-packages" >/dev/null
+
+echo "== text grades: deterministic, paired on the same claims, conform"
+for grade in T1 T2 T3 T4; do
+  twice "$grade" --config configs/smoke.yaml --text-grade "$grade"
+  cmp "$out/smoke-a/claims.jsonl" "$out/$grade-a/claims.jsonl"
+done
+
+echo "== rendered samples: deterministic, conform, gallery builds"
+twice samples --config configs/samples.yaml
+icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null
+
+echo "== scanned grades: deterministic, conform"
+for grade in Q3 Q5; do
+  twice "$grade" --config configs/smoke.yaml --n-claims 4 --renditions text,pdf,png --image-grade "$grade"
+done
+
+echo "all checks passed"
