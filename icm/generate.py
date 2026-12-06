@@ -24,6 +24,13 @@ class GeneratedClaim:
     documents: list[DocumentLabel]
 
 
+MAX_REDRAWS = 50
+
+
+def _selectable(cfg: GenConfig, claim: Claim) -> list[str]:
+    return [k for k in defects.applicable(claim) if not cfg.defect_weights or cfg.defect_weights.get(k, 0) > 0]
+
+
 def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
     """Generate claim ``index``. Depends only on the config and the index."""
     plan = substream(cfg.seed, "plan", index)
@@ -33,10 +40,19 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
 
     defect = None
     if plan.random() < cfg.defect_rate:
-        kinds = [k for k in defects.applicable(claim) if not cfg.defect_weights or cfg.defect_weights.get(k, 0) > 0]
-        if kinds:
-            weights = [cfg.defect_weights.get(k, 1.0) for k in kinds]
-            defect = defects.inject(claim, plan.choices(kinds, weights=weights)[0], substream(cfg.seed, "defect", index))
+        kinds = _selectable(cfg, claim)
+        # A claim no selected defect applies to (a below-deductible defect on a zero-deductible
+        # policy) is redrawn, so the configured defect rate is met rather than silently missed.
+        for attempt in range(1, MAX_REDRAWS + 1):
+            if kinds:
+                break
+            claim = sample_claim(substream(cfg.seed, "claim", index, attempt), index, lob, cfg.as_of_date)
+            kinds = _selectable(cfg, claim)
+        else:
+            raise ValueError(f"claim {index}: none of the selected defect kinds applies to a {lob} claim "
+                             f"in {MAX_REDRAWS} draws; check defect_weights")
+        weights = [cfg.defect_weights.get(k, 1.0) for k in kinds]
+        defect = defects.inject(claim, plan.choices(kinds, weights=weights)[0], substream(cfg.seed, "defect", index))
 
     decision = decide(claim)
     check = rederive(claim.model_dump(mode="json"))
