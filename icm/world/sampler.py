@@ -74,7 +74,11 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
     claimant = _party(rng, "person") if line.third_party else insured
     peril = rng.choice(line.covered)
     _, loss_city = _address(rng)
-    location = insured.address if lob != "auto" else f"{rng.choice(ref.STREETS)} near {rng.choice(ref.STREETS)}, {loss_city}"
+    if lob == "auto":
+        street, cross = rng.sample(ref.STREETS, 2)  # two different streets: never "X near X"
+        location = f"{street} near {cross}, {loss_city}"
+    else:
+        location = insured.address
     if lob == "travel":
         location = loss_city
 

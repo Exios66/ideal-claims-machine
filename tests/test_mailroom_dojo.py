@@ -94,8 +94,12 @@ def test_core_fields_are_core_v4():
 # --- perfect answers under dojo's scorer -----------------------------------------------------
 
 
+#: Every line the generator builds, so the checks cover every claim form and attachment.
+ALL_LINES = {line: 1.0 for line in contract.SUBCLASS_BY_LINE}
+
+
 def _documents(n_claims: int = 150, seed: int = 5):
-    for gen in generate(GenConfig(n_claims=n_claims, seed=seed)):
+    for gen in generate(GenConfig(n_claims=n_claims, seed=seed, lob_weights=ALL_LINES)):
         subclass = contract.subclass_for(gen.claim.lob)
         for doc in gen.documents:
             yield gen, subclass, doc, {name: label.value for name, label in doc.fields.items()}
@@ -114,7 +118,7 @@ def test_ground_truth_scores_perfectly_under_dojo(profile):
         scored |= set(result.field_scores)
         subclasses.add(subclass)
     assert set(contract.CORE_FIELDS) | {"coverage_determination", "denial_reasons", "adjuster"} <= scored
-    assert {"auto", "property", "liability"} <= subclasses
+    assert set(contract.SUBCLASS_BY_LINE.values()) <= subclasses
 
 
 def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):
@@ -127,8 +131,13 @@ def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):
         schema = lineages.effective_schema(contract.DOC_TYPE, subclass)
         result = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=doc.doc_text,
                                   schema=schema, subclass=subclass)
-        assert set(result.field_scores) == set(contract.CORE_FIELDS), (subclass, result.field_scores)
-        assert result.overall_score == 1.0, (doc.doc_kind, gen.claim.claim_id, result.field_scores)
+        # dojo scores the core fields the document values; a claim-level document values all seven
+        stated = {f for f in contract.CORE_FIELDS if truth[f] not in (None, [])}
+        assert set(result.field_scores) == stated, (subclass, doc.doc_kind, result.field_scores)
+        if doc.group_role in contract.CLAIM_LEVEL_ROLES:
+            assert stated == set(contract.CORE_FIELDS), (doc.doc_kind, gen.claim.claim_id)
+        # an attachment that states no core field (a receipt paid by a third party) has nothing to score
+        assert result.overall_score == (1.0 if stated else None), (doc.doc_kind, gen.claim.claim_id, result.field_scores)
 
 
 # --- dojo's Hub importer reads our export ----------------------------------------------------
@@ -143,7 +152,7 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path):
     from icm.export.hub import export_hub
 
     data, layout = tmp_path / "data", tmp_path / "hub-layout"
-    write_dataset(GenConfig(n_claims=60, seed=11), data)
+    write_dataset(GenConfig(n_claims=60, seed=11, lob_weights=ALL_LINES), data)
     export_hub(data, layout)
 
     listed = hub.parse_dataset_manifest((layout / "manifest.txt").read_text(encoding="utf-8"))

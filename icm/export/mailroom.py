@@ -178,7 +178,7 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
     for doc, row in zip(gen.layouts, rows):
         gt = row["ground_truth"]
         stem = gt["filename"].removesuffix(".txt")
-        skin = pick_skin(cfg.seed, gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
+        skin = pick_skin(cfg.seed, doc.issuer or gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
         pdf = normalize_pdf(renderer.render(doc, skin), title=doc.title or doc.doc_kind,
                             document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
                             config_hash=config_hash(cfg))
