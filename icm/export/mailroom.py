@@ -23,7 +23,6 @@ from ..noise.text import REVIEW_CAUSE
 from ..schema import contract
 from ..schema.labels import DocumentLabel
 
-IMAGE_GRADE = "Q1"  # born-digital page images; scanned grades arrive with the noise phase
 
 
 def content_sha256(text: str) -> str:
@@ -125,6 +124,26 @@ def degrade_claim(cfg: GenConfig, gen: GeneratedClaim) -> tuple[GeneratedClaim, 
     return replace(gen, documents=docs), records
 
 
+def grade_of(cfg: GenConfig) -> str:
+    """The quality grade a dataset's text carries: its image grade when scanned, else its text grade."""
+    return cfg.image_grade if cfg.image_grade != "Q1" else cfg.text_grade
+
+
+def scan_claim(gen: GeneratedClaim, records: list[dict[str, Any]]) -> tuple[GeneratedClaim, list[dict[str, Any]]]:
+    """The claim's documents as OCR read their scanned pages (``icm.noise.image``)."""
+    from dataclasses import replace
+
+    from ..noise.image import align
+    from ..noise.text import relabel
+
+    docs, notes = [], []
+    for doc, record in zip(gen.documents, records):
+        scanned, note = relabel(doc, align(doc.doc_text, record.pop("_ocr"), record["image_noise"]))
+        docs.append(scanned)
+        notes.append(note)
+    return replace(gen, documents=docs), notes
+
+
 def rows_for(cfg: GenConfig, gen: GeneratedClaim,
              noise: list[dict[str, Any]] | None = None) -> list[dict[str, dict[str, Any]]]:
     claim, decision = gen.claim, gen.decision
@@ -146,7 +165,7 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "source_dataset": contract.SOURCE_CORPUS,
             "icm_claim_id": claim.claim_id,
             "icm_doc_kind": doc.doc_kind,
-            "icm_quality_grade": cfg.text_grade,
+            "icm_quality_grade": grade_of(cfg),
         }
         # The outcome, its reasons and the defect are answers: they go in the sidecar, never in
         # the metadata a pipeline is given.
@@ -193,13 +212,15 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "filename": filename,
             "claim_id": claim.claim_id,
             "doc_kind": doc.doc_kind,
-            "quality_grade": cfg.text_grade,
+            "quality_grade": grade_of(cfg),
             "determination": decision.determination,
             "reasons": list(decision.reasons),
             "defect": gen.defect.kind if gen.defect else "",
             "fields": {n: l.model_dump(mode="json") for n, l in doc.fields.items()},
         }
-        if record is not None and cfg.text_grade != "T0":
+        if record is not None and cfg.image_grade != "Q1":
+            extended["scan_noise"] = record
+        elif record is not None and cfg.text_grade != "T0":
             extended["text_noise"] = record
         rows.append({"default": default, "ground_truth": ground_truth, "extended": extended})
     return rows
@@ -241,7 +262,7 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
             "source_dataset": contract.SOURCE_CORPUS,
             "icm_claim_id": claim.claim_id,
             "icm_doc_kind": kind,
-            "icm_quality_grade": cfg.text_grade,
+            "icm_quality_grade": grade_of(cfg),
             "icm_bundle_documents": str(len(docs)),
         }
         default = {"filename": filename, "doc_text": text, "prompt": "", "metadata": metadata}
@@ -312,10 +333,11 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
                      renderer: Any, out: Path) -> list[dict[str, Any]]:
     """PDF and page images of each document; returns one ``renditions.jsonl`` record per document."""
     from ..render.skins import pick_skin
-    from ..render.to_pdf import normalize_pdf, pdf_pages_png
+    from ..render.to_pdf import PNG_DPI, normalize_pdf, pdf_pages_png
 
+    grade = cfg.image_grade
     records = []
-    for doc, row in zip(gen.layouts, rows):
+    for position, (doc, label, row) in enumerate(zip(gen.layouts, gen.documents, rows)):
         gt = row["ground_truth"]
         stem = gt["filename"].removesuffix(".txt")
         skin = pick_skin(cfg.seed, doc.issuer or gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
@@ -331,12 +353,30 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
             "skin": {k: getattr(skin, k) for k in skin.__dataclass_fields__},
             "pdf": {"path": pdf_path.as_posix(), "sha256": _sha(pdf)}, "pages": [],
         }
-        if "png" in cfg.renditions:
-            for number, png in enumerate(pdf_pages_png(pdf), start=1):
-                path = Path("pages") / stem / IMAGE_GRADE / f"page-{number:03d}.png"
+        if "png" in cfg.renditions and grade == "Q1":
+            for number, png in enumerate(pdf_pages_png(pdf, dpi=PNG_DPI), start=1):
+                path = Path("pages") / stem / grade / f"page-{number:03d}.png"
                 (out / path).parent.mkdir(parents=True, exist_ok=True)
                 (out / path).write_bytes(png)
-                record["pages"].append({"path": path.as_posix(), "grade": IMAGE_GRADE, "sha256": _sha(png)})
+                record["pages"].append({"path": path.as_posix(), "grade": grade, "sha256": _sha(png)})
+        elif "png" in cfg.renditions:
+            # A scanned grade: degraded pages are shipped, and OCR of each (its band blanked) is the text.
+            from ..noise import image
+            from ..rng import substream
+
+            params = image.params_for(grade, substream(cfg.seed, "image-noise", grade, gen.claim.index, position))
+            read = []
+            for number, png in enumerate(pdf_pages_png(pdf, dpi=image.SCAN_DPI), start=1):
+                scan = image.degrade_page(png, params, number)
+                path = Path("pages") / stem / grade / f"page-{number:03d}.png"
+                (out / path).parent.mkdir(parents=True, exist_ok=True)
+                (out / path).write_bytes(scan)
+                record["pages"].append({"path": path.as_posix(), "grade": grade, "sha256": _sha(scan)})
+                read.append(image.ocr(image.degrade_page(png, params, number, blank_band=True)))
+            record["image_noise"] = params
+            # The PDF states the clean text; doc_text is what OCR read from the scan.
+            record["clean_text"] = label.doc_text
+            record["_ocr"] = "\n\n".join(read)
         records.append(record)
     return records
 
@@ -379,6 +419,9 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
         gen, noise = degrade_claim(cfg, gen)
         rows = rows_for(cfg, gen, noise)
         records = write_renditions(cfg, gen, rows, renderer, out) if renderer is not None else None
+        if cfg.image_grade != "Q1":
+            gen, noise = scan_claim(gen, records)
+            rows = rows_for(cfg, gen, noise)
         if records is not None:
             lines["renditions"].extend(_dump(r) for r in records)
         for bundle in bundle_rows_for(cfg, gen, rows, records, out):
@@ -408,6 +451,7 @@ def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Co
         "dataset_name": cfg.dataset_name,
         "generator_version": __version__,
         "contract": contract.CONTRACT_PINS,
+        **({"ocr_engine": _ocr_engine()} if cfg.image_grade != "Q1" else {}),
         "config": cfg.model_dump(mode="json"),
         "files": files,
         "splits": dict(sorted(splits.items())),
@@ -419,6 +463,12 @@ def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Co
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
+
+
+def _ocr_engine() -> dict[str, Any]:
+    from ..noise.image import TESSERACT_ARGS, tesseract_version
+
+    return {"engine": tesseract_version(), "args": list(TESSERACT_ARGS)}
 
 
 def _label_completeness(truth_lines: list[str]) -> dict[str, Any]:

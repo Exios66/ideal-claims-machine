@@ -43,6 +43,8 @@ DEGRADED_MIN_SURVIVAL = 0.6
 REVIEW_COMPLETENESS = 0.8
 #: The review cause (mailroom-dojo ``review_causes``) for a document that lost what it reports.
 REVIEW_CAUSE = "reporting_incomplete"
+#: The review cause for a document whose text came back empty (OCR read nothing from the scan).
+EMPTY_CAUSE = "empty_document"
 
 #: OCR confusions: each character and what it may be misread as.
 CONFUSIONS = {
@@ -245,6 +247,9 @@ class Degraded:
     new_pos: list[int]
     params: dict[str, Any]
     garbled_lines: list[int] = field(default_factory=list)
+    #: OCR reads columns in another order than the clean text: a value the alignment did not
+    #: keep in place, but that the text still prints exactly, is taken where it is printed.
+    search_moved: bool = False
 
 
 def degrade(text: str, grade: str, rng: random.Random, as_of: str) -> Degraded:
@@ -273,6 +278,14 @@ def degrade(text: str, grade: str, rng: random.Random, as_of: str) -> Degraded:
 
 
 def _span_status(clean: str, d: Degraded, s: int, e: int) -> tuple[str, tuple[int, int] | None]:
+    status, span = _mapped_status(clean, d, s, e)
+    if status != "clear" and d.search_moved and clean[s:e] in d.text:
+        at = d.text.index(clean[s:e])
+        return "clear", (at, at + e - s)
+    return status, span
+
+
+def _mapped_status(clean: str, d: Degraded, s: int, e: int) -> tuple[str, tuple[int, int] | None]:
     positions = [d.new_pos[o] for o in range(s, e) if d.new_pos[o] >= 0]
     if not positions:
         return "unreadable", None
@@ -280,7 +293,10 @@ def _span_status(clean: str, d: Degraded, s: int, e: int) -> tuple[str, tuple[in
     if d.text[ns:ne] == clean[s:e]:
         return "clear", (ns, ne)
     kept = sum(1 for o in range(s, e) if d.new_pos[o] >= 0 and d.text[d.new_pos[o]] == clean[o])
-    return ("degraded" if kept / (e - s) >= DEGRADED_MIN_SURVIVAL else "unreadable"), (ns, ne)
+    # A span whose characters were read far apart (another column came between) is not this value.
+    if kept / (e - s) < DEGRADED_MIN_SURVIVAL or ne - ns > 2 * (e - s) + 8:
+        return "unreadable", (ns, ne)
+    return "degraded", (ns, ne)
 
 
 def _relabel_field(name: str, label: FieldLabel, clean: str, d: Degraded) -> FieldLabel:
@@ -325,7 +341,8 @@ def relabel(doc: DocumentLabel, d: Degraded) -> tuple[DocumentLabel, dict[str, A
     completeness = round(len(readable) / len(stated), 4) if stated else 1.0
     extractability = round(len(clear) / len(stated), 4) if stated else 1.0
     lost_core = [n for n in contract.CORE_FIELDS if statuses.get(n) == "unreadable"]
-    review = bool(lost_core) or completeness < REVIEW_COMPLETENESS
+    empty = not d.text.strip()
+    review = empty or bool(lost_core) or completeness < REVIEW_COMPLETENESS
     record = {
         "params": d.params,
         "garbled_lines": d.garbled_lines,
@@ -334,7 +351,7 @@ def relabel(doc: DocumentLabel, d: Degraded) -> tuple[DocumentLabel, dict[str, A
         "statuses": dict(sorted(statuses.items())),
         "unreadable_core_fields": lost_core,
         "review_expected": review,
-        "review_reason": REVIEW_CAUSE if review else "",
+        "review_reason": EMPTY_CAUSE if empty else REVIEW_CAUSE if review else "",
     }
     return doc.model_copy(update={"doc_text": d.text, "fields": fields}), record
 

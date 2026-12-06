@@ -42,6 +42,11 @@ class GenConfig(BaseModel):
     #: flattening, "T3" OCR-like, "T4" heavy. The same config at each grade gives a paired set:
     #: the same claims, documents and filenames, only the text and its labels degraded.
     text_grade: str = "T0"
+    #: Image grade of the page images (spec section 9): "Q1" born-digital; "Q2" office scan,
+    #: "Q3" mailroom scan, "Q4" fax, "Q5" phone photo. Q2-Q5 ship degraded page images and make
+    #: ``doc_text`` what OCR (the tesseract binary) reads from them; they need renditions
+    #: text, pdf and png, and text_grade T0 (the OCR text is the text's damage).
+    image_grade: str = "Q1"
 
     @field_validator("lob_weights")
     @classmethod
@@ -92,8 +97,20 @@ class GenConfig(BaseModel):
             raise ValueError(f"text_grade must be one of {GRADES}; got {v!r}")
         return v
 
+    @field_validator("image_grade")
+    @classmethod
+    def _image_grade(cls, v: str) -> str:
+        from .noise.image import GRADES
+
+        if v not in GRADES:
+            raise ValueError(f"image_grade must be one of {GRADES}; got {v!r}")
+        return v
+
     @model_validator(mode="after")
     def _grade_and_renditions(self) -> "GenConfig":
+        if self.image_grade != "Q1" and (self.renditions != ["text", "pdf", "png"] or self.text_grade != "T0"):
+            raise ValueError(f"image_grade {self.image_grade} scans the page images and OCRs them: it needs "
+                             "renditions [text, pdf, png] and text_grade T0")
         if self.text_grade != "T0" and self.renditions != ["text"]:
             # A text grade is damage done to the extracted text, not to the paper: the PDF of a
             # document would no longer state its doc_text. Render PDFs and images at T0.
