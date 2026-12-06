@@ -13,6 +13,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .. import splits
+from ..classes import REGISTRY
 from ..export import mailroom
 from ..noise.text import EMPTY_CAUSE
 from ..rules.rederive import rederive
@@ -64,13 +66,21 @@ def audit(dataset_dir: str | Path) -> list[str]:
 
     ids = {r["document_id"] for r in truth}
     for matter, rows in by_matter.items():
-        if {r["split"] for r in rows} != {mailroom.matter_split(matter)}:
+        sets = {extended.get(r["filename"], {}).get("set") for r in rows}
+        if len(sets) > 1:
+            findings.append(f"{matter}: the claim file's documents are in different experiment sets {sorted(map(str, sets))}")
+        (set_name,) = sets if len(sets) == 1 else (None,)
+        want = splits.hf_split(set_name) if set_name else mailroom.matter_split(matter)
+        if {r["split"] for r in rows} != {want}:
             findings.append(f"{matter}: the claim file's documents are not all in the matter's split "
-                            f"{mailroom.matter_split(matter)!r}, so a claim would leak across splits")
+                            f"{want!r}, so a claim would leak across splits")
         for row in rows:
             siblings = {r["document_id"] for r in rows} - {row["document_id"]}
             if set(row["related_document_ids"]) != siblings or not siblings <= ids:
                 findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
+
+    if manifest.get("config", {}).get("splits"):
+        findings += audit_experiment_sets(root, manifest, truth, extended)
 
     # A scanned grade's PDF states the clean text; its doc_text is what OCR read from the scan.
     clean: dict[str, str] = {}
@@ -173,6 +183,8 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
             findings.append(where + "normalized_text_sha256 does not match the text")
         if row["expected"] != contract.DOC_TYPE:
             findings.append(where + f"expected class is {row['expected']!r}")
+        elif row["expected_specialist"] != REGISTRY[row["expected"]].specialist:
+            findings.append(where + f"routed to {row['expected_specialist']!r}, not the class's specialist")
         if row["expected_subclass"] in contract.CMS_SOURCE_TABLES:
             findings.append(where + f"subclass {row['expected_subclass']!r} is a CMS source table, "
                             "which dojo scores with the cms_desynpuf variant")
@@ -367,4 +379,46 @@ def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dic
             stated = SEPARATOR.join(clean[p["filename"]] for p in parts) if scanned else text
             if " ".join(pdf_text(data)).split() != stated.split():
                 findings.append(where + "bundle pdf does not state exactly the words of its text in order")
+    return findings
+
+
+def audit_experiment_sets(root: Path, manifest: dict[str, Any], truth: list[dict[str, Any]],
+                          extended: dict[str, dict[str, Any]]) -> list[str]:
+    """``splits/<split_id>/``: one row per document and package, every set named in the config,
+    sizes as the source manifest states, a matter never in two sets, the sealed set ``test``."""
+    findings: list[str] = []
+    config = manifest["config"]["splits"]
+    directory = root / "splits" / config["split_id"]
+    if not (directory / "assignments.jsonl").is_file() or not (directory / "manifest.json").is_file():
+        return [f"splits/{config['split_id']}: assignments.jsonl or manifest.json is missing"]
+    rows = _read(directory / "assignments.jsonl")
+    source = json.loads((directory / "manifest.json").read_text())
+    by_id = {r["id"]: r for r in rows}
+    if len(by_id) != len(rows):
+        findings.append("split assignments repeat a document id")
+    expected_ids = {r["document_id"] for r in truth}
+    if (root / "bundles_ground_truth.jsonl").exists():
+        expected_ids |= {r["document_id"] for r in _read(root / "bundles_ground_truth.jsonl")}
+    if set(by_id) != expected_ids:
+        findings.append(f"split assignments cover {len(by_id)} ids, the dataset holds {len(expected_ids)}")
+    if hashlib.sha256((directory / "assignments.jsonl").read_bytes()).hexdigest() != source["files"]["assignments.jsonl"]:
+        findings.append("split assignments.jsonl does not hash to its source manifest")
+    counted: dict[str, int] = {}
+    matters: dict[str, set[str]] = {}
+    for row in rows:
+        if row["set"] not in config["sets"]:
+            findings.append(f"{row['id']}: set {row['set']!r} is not configured")
+        if row["hf_split"] != splits.hf_split(row["set"]):
+            findings.append(f"{row['id']}: hf_split {row['hf_split']!r} does not follow set {row['set']!r}")
+        counted[row["set"]] = counted.get(row["set"], 0) + 1
+        matters.setdefault(row["component"], set()).add(row["set"])
+    if {k: v for k, v in counted.items() if v} != {k: v for k, v in source["sizes"].items() if v}:
+        findings.append(f"split set sizes {counted} differ from the source manifest {source['sizes']}")
+    findings += [f"{m}: split across experiment sets {sorted(s)}" for m, s in sorted(matters.items()) if len(s) > 1]
+    for row in truth:
+        assigned = by_id.get(row["document_id"], {}).get("set")
+        if assigned != extended.get(row["filename"], {}).get("set"):
+            findings.append(f"{row['filename']}: extended.jsonl set disagrees with the split assignments")
+        if assigned and row["split"] != splits.hf_split(assigned):
+            findings.append(f"{row['filename']}: Hub split {row['split']!r} does not follow set {assigned!r}")
     return findings

@@ -27,6 +27,7 @@ and scan grades:
 | Claim-file defects: conflicting, stray and duplicate attachments | |
 | Every document as text, PDF and page images, labelled by construction | |
 | Coverage per axis, with required values that fail a run when empty | |
+| Dev, calibration and held-out sets in dojo's split format, and coverage against its corpus | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 | Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
@@ -204,6 +205,33 @@ two documents of a package disagree with no majority, the field is ambiguous (un
 defect is registered in `file_defects.jsonl` and on the documents it touched
 (`extended.jsonl`, `file_defect`).
 
+## Experiment sets
+
+A `splits` block assigns every matter (a claim file, every document and package in it) to one
+named set, in mailroom-dojo's split format, so a generated set is evaluated the way the real one is:
+
+```yaml
+splits:
+  split_id: icm-v1                                   # one sealed draw; a new draw gets a new id
+  sets: {dev: 0.3, calibration: 0.35, heldout: 0.35} # exact shares of the matters
+```
+
+- **A matter is never split.** Its documents share text, so they share a set.
+- **The sealed set is `test`.** `heldout` maps to the Hub's `test` split, every other set to
+  `train`; without `splits` the mailroom rule (`md5(filename) % 10`) applies unchanged.
+- **Held-out looks are new.** Held-out matters draw their carrier colours from palettes no other
+  set uses, so a held-out score measures layouts a tuned prompt has not seen.
+- **dojo imports it.** `splits/<split_id>/assignments.jsonl` (`mailroom.experiment_split/v1`,
+  the runbook-v2 columns) and its source manifest are what `mailroom-labels import-splits`
+  reads. `icm export-hub` writes the split cut to the rows it exports, so it checks against that
+  Hub revision's index.
+
+`icm coverage <dataset> --baseline <runbook-v2 assignments.jsonl>` puts the generated documents
+beside the real corpus per class, subclass and set, with each field's evidence (the share
+valued, and the share of a label's most frequent value). `--floor N` and `--max-dominant X`
+make it exit 1 when a cell is short or one label value dominates. `configs/splits.yaml` is an
+example.
+
 ## Fill noise
 
 `fill_noise_rate` (needs the `pdf` rendition) is the chance that a document the claimant sent
@@ -237,6 +265,7 @@ content_noise_rate: 0.0   # chance a claimant-written field is reformatted, miss
 file_defect_rate: 0.0     # chance a claim file has a conflicting, stray or duplicate attachment
 fill_noise_rate: 0.0      # chance a submitted document arrived on paper (handwriting, signature, stamp; needs pdf)
 require_coverage: {}      # e.g. {intent: [loss_report], line: [life]}; the run fails if one is missing
+splits: null              # dev / calibration / held-out sets; see "Experiment sets"
 ```
 
 Lines: `auto`, `property`, `liability`, `workers_comp`, `life`, `travel` (`claim_type` `other`).

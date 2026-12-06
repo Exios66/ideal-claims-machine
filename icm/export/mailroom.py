@@ -15,8 +15,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
+from .. import __version__, splits
 from ..audit.coverage import Coverage
+from ..classes import spec_for
 from ..config import GenConfig
 from ..generate import GeneratedClaim, generate
 from ..noise.text import REVIEW_CAUSE
@@ -24,6 +25,8 @@ from ..scenarios import file_defects
 from ..schema import contract
 from ..schema.labels import DocumentLabel
 
+#: The class every claim-file document is routed as.
+CLAIM = spec_for(contract.DOC_TYPE)
 
 
 def content_sha256(text: str) -> str:
@@ -55,6 +58,13 @@ def matter_split(matter_id: str) -> str:
     return split_of(matter_id)
 
 
+def split_for(cfg: GenConfig, index: int) -> str:
+    """The Hub split of claim file ``index``: its experiment set's (``icm.splits``) when sets are
+    configured, else the mailroom rule applied to the matter id."""
+    set_name = splits.set_of(cfg, index)
+    return splits.hf_split(set_name) if set_name is not None else matter_split(matter_of(cfg, index))
+
+
 #: Most suffixes tried to land a filename in its matter's split; a test name needs ~10 on average.
 MAX_SPLIT_SALT = 400
 
@@ -68,7 +78,7 @@ def filename_of(cfg: GenConfig, index: int, doc_kind: str) -> str:
     that the rule puts in the matter's split is chosen. Deterministic, so names are stable.
     """
     stem = f"icm-s{cfg.seed}-{index:06d}-{doc_kind.replace('_', '-')}"
-    want = matter_split(matter_of(cfg, index))
+    want = split_for(cfg, index)
     for salt in range(MAX_SPLIT_SALT):
         name = f"{stem}.txt" if salt == 0 else f"{stem}-{salt}.txt"
         if split_of(name) == want:
@@ -183,7 +193,7 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "filename": filename,
             "prompt": "",
             "split": split_of(filename),
-            "expected": contract.DOC_TYPE,
+            "expected": CLAIM.key,
             "expected_subclass": contract.subclass_for(claim.lob),
             "gt_fields": encode_gt_fields(doc),
             "document_id": doc_id,
@@ -193,7 +203,7 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "source_document_id": metadata["record_id"],
             "source_filename": filename,
             "source_revision": __version__,
-            "expected_specialist": contract.SPECIALIST,
+            "expected_specialist": CLAIM.specialist,
             "expected_stage": "review" if review else "archived",
             "review_expected": "true" if review else "false",
             "review_reason": reasons[0] if review else "",
@@ -227,6 +237,9 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "defect": gen.defect.kind if gen.defect else "",
             "fields": {n: l.model_dump(mode="json") for n, l in doc.fields.items()},
         }
+        set_name = splits.set_of(cfg, claim.index)
+        if set_name is not None:
+            extended["set"] = set_name
         layout = gen.layouts[position - 1] if gen.layouts else None
         if layout is not None and layout.entities:
             extended["attachment_entities"] = layout.entities
@@ -309,6 +322,7 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
             "related_document_ids": [m["document_id"] for m in members],
         }
         composition: dict[str, Any] = {
+            **({"set": splits.set_of(cfg, claim.index)} if cfg.splits else {}),
             "document_id": doc_id, "filename": filename, "claim_id": claim.claim_id, "matter_id": matter,
             "kind": kind, "separator": bundles.SEPARATOR,
             "determination": decision.determination, "reasons": list(decision.reasons),
@@ -342,8 +356,17 @@ def _dump(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, sort_keys=True)
 
 
+def config_record(cfg: GenConfig) -> dict[str, Any]:
+    """The config as the manifest and the config hash record it. An optional block left unset
+    (``splits``) is omitted, so adding one never changes the record of a config without it."""
+    record = cfg.model_dump(mode="json")
+    if record.get("splits") is None:
+        record.pop("splits", None)
+    return record
+
+
 def config_hash(cfg: GenConfig) -> str:
-    return hashlib.sha256(_dump(cfg.model_dump(mode="json")).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(_dump(config_record(cfg)).encode("utf-8")).hexdigest()[:16]
 
 
 def _sha(data: bytes) -> str:
@@ -361,7 +384,8 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
     for position, (doc, label, row) in enumerate(zip(gen.layouts, gen.documents, rows)):
         gt = row["ground_truth"]
         stem = gt["filename"].removesuffix(".txt")
-        skin = pick_skin(cfg.seed, doc.issuer or gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
+        skin = pick_skin(cfg.seed, doc.issuer or gen.claim.policy.carrier, gen.claim.index, doc.doc_kind,
+                         heldout=splits.set_of(cfg, gen.claim.index) == splits.HELDOUT)
         fill = None
         if cfg.fill_noise_rate:
             from ..export.bundles import SUBMISSION_ROLES
@@ -432,10 +456,12 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
     lines: dict[str, list[str]] = {k: [] for k in keys}
     coverage: Counter[str] = Counter()
     axes = Coverage()
-    splits: Counter[str] = Counter()
+    if cfg.splits:
+        lines["split_assignments"] = []
+    hub_splits: Counter[str] = Counter()
     with (PdfRenderer() if "pdf" in cfg.renditions else nullcontext()) as renderer:
-        _generate_into(cfg, out, renderer, lines, coverage, axes, splits)
-    manifest = _finish(cfg, out, lines, coverage, axes, splits)
+        _generate_into(cfg, out, renderer, lines, coverage, axes, hub_splits)
+    manifest = _finish(cfg, out, lines, coverage, axes, hub_splits)
     if manifest["coverage"]["missing"]:
         raise SystemExit(f"coverage: required values no document reached: {manifest['coverage']['missing']} "
                          "(raise n_claims or the weights of the lines and defects that produce them)")
@@ -443,7 +469,7 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
 
 
 def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[str]],
-                   coverage: Counter[str], axes: Coverage, splits: Counter[str]) -> None:
+                   coverage: Counter[str], axes: Coverage, hub_splits: Counter[str]) -> None:
     for gen in generate(cfg):
         lines["claims"].append(_dump({"claim": gen.claim.model_dump(mode="json"),
                                       "decision": gen.decision.model_dump(mode="json")}))
@@ -465,11 +491,21 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
             lines["bundles_default"].append(_dump(bundle["default"]))
             lines["bundles_ground_truth"].append(_dump(bundle["ground_truth"]))
             lines["bundles"].append(_dump(bundle["composition"]))
+            if cfg.splits:
+                gt = bundle["ground_truth"]
+                lines["split_assignments"].append(_dump(splits.assignment_row(
+                    document_id=gt["document_id"], doc_class=gt["expected"], subclass=gt["expected_subclass"],
+                    set_name=bundle["composition"]["set"], matter_id=gt["matter_id"],
+                    doc_text=bundle["default"]["doc_text"])))
         for row in rows:
             for key in ("default", "ground_truth", "extended"):
                 lines[key].append(_dump(row[key]))
             gt = row["ground_truth"]
-            splits[gt["split"]] += 1
+            hub_splits[gt["split"]] += 1
+            if cfg.splits:
+                lines["split_assignments"].append(_dump(splits.assignment_row(
+                    document_id=gt["document_id"], doc_class=gt["expected"], subclass=gt["expected_subclass"],
+                    set_name=row["extended"]["set"], matter_id=gt["matter_id"], doc_text=row["default"]["doc_text"])))
             axes.add_document(gt["gt_fields"]["claim_type"], gt["expected_subclass"], gt["gt_fields"]["intent"],
                               gt["group_role"], row["extended"]["doc_kind"])
             coverage["|".join((gen.claim.lob, gen.decision.determination, gt["gt_fields"]["intent"],
@@ -477,8 +513,9 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
 
 
 def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Counter[str],
-            axes: Coverage, splits: Counter[str]) -> dict[str, Any]:
+            axes: Coverage, hub_splits: Counter[str]) -> dict[str, Any]:
     files = {}
+    assignments = lines.pop("split_assignments", None)
     for key, rows in lines.items():
         path = out / f"{key}.jsonl"
         path.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
@@ -489,17 +526,55 @@ def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Co
         "generator_version": __version__,
         "contract": contract.CONTRACT_PINS,
         **({"ocr_engine": _ocr_engine()} if cfg.image_grade != "Q1" else {}),
-        "config": cfg.model_dump(mode="json"),
+        "config": config_record(cfg),
         "files": files,
-        "splits": dict(sorted(splits.items())),
+        "splits": dict(sorted(hub_splits.items())),
         "coverage": {"axes": ["line", "coverage_determination", "intent", "defect"],
                      "cells": dict(sorted(coverage.items())),
                      **axes.report(),
                      "required": cfg.require_coverage,
                      "missing": axes.missing(cfg.require_coverage)},
     }
+    if assignments is not None:
+        manifest["experiment_sets"] = _write_split(cfg, out, assignments, files)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
+
+
+def _write_split(cfg: GenConfig, out: Path, rows: list[str], files: dict[str, Any]) -> dict[str, Any]:
+    """``splits/<split_id>/``: the assignments and a source manifest in the shape mailroom-dojo's
+    ``mailroom-labels import-splits`` reads (``mailroom_labels.splits.build_splits``)."""
+    assert cfg.splits is not None
+    directory = out / "splits" / cfg.splits.split_id
+    directory.mkdir(parents=True, exist_ok=True)
+    rows = sorted(rows, key=lambda r: json.loads(r)["id"])
+    data = "".join(r + "\n" for r in rows).encode("utf-8")
+    (directory / "assignments.jsonl").write_bytes(data)
+    counted = Counter(json.loads(r)["set"] for r in rows)
+    sizes = {name: counted.get(name, 0) for name in cfg.splits.sets}
+    # The dataset these sets were drawn on, named by its content: until the set is published to
+    # the Hub there is no Hub revision, so the revision is sha1 over the two row files' sha256s.
+    revision = hashlib.sha1((files["default.jsonl"]["sha256"] + files["ground_truth.jsonl"]["sha256"])
+                            .encode("ascii")).hexdigest()
+    source = {
+        "split_id": cfg.splits.split_id,
+        # dojo's importer copies ``schema`` into its manifest's ``row_schema``.
+        "schema": splits.ROW_SCHEMA,
+        "seed": cfg.seed,
+        "sizes": sizes,
+        "matters": splits.sizes(cfg.n_claims, cfg.splits.sets),
+        "retired": {},
+        "dataset": {"name": cfg.dataset_name, "revision": revision,
+                    "revision_note": "sha1 of the default and ground_truth row files' sha256s"},
+        "files": {"assignments.jsonl": hashlib.sha256(data).hexdigest()},
+    }
+    (directory / "manifest.json").write_text(json.dumps(source, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    for name in ("assignments.jsonl", "manifest.json"):
+        path = directory / name
+        files[path.relative_to(out).as_posix()] = {"rows": len(rows) if name.endswith(".jsonl") else 1,
+                                                   "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    return {"split_id": cfg.splits.split_id, "path": directory.relative_to(out).as_posix(), "documents": sizes,
+            "matters": source["matters"]}
 
 
 def _ocr_engine() -> dict[str, Any]:

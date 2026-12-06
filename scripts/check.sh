@@ -46,6 +46,12 @@ twice content-t3 --config configs/smoke.yaml --content-noise-rate 0.4 --text-gra
 echo "== claim-file defects (conflicting, stray, duplicate attachments): deterministic, conform"
 twice filedefects --config configs/phase3.yaml --n-claims 80 --file-defect-rate 0.6
 
+echo "== experiment sets (dev, calibration, held-out): deterministic, conform, export with the Hub, cover every line"
+twice sets --config configs/splits.yaml
+icm export-hub "$out/sets-a" --bundles --out "$out/sets-hub" >/dev/null
+test -s "$out/sets-hub/splits/icm-v1/assignments.jsonl"
+icm coverage "$out/sets-a" --floor 1 >/dev/null
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null
