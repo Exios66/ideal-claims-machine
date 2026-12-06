@@ -67,7 +67,9 @@ def invoice(ctx: Ctx) -> tuple[Doc, dict]:
     rng, utility = ctx.rng, ctx.variant == "utility_bill"
     vendor = world.vendor(rng, utility=utility)
     to, address = world.addressee(rng)
-    issued = ctx.received - timedelta(days=rng.randint(2, 20))
+    # A past-due notice is sent once the invoice is over 30 days past its Net 30 due date.
+    late = ctx.variant == "past_due_invoice"
+    issued = ctx.received - timedelta(days=rng.randint(62, 90) if late else rng.randint(2, 20))
     due = issued + timedelta(days=30)
     number = f"{'UB' if utility else 'INV'}-{rng.randint(10000, 99999)}"
     account = f"ACCT {rng.randint(100000, 999999)}"
@@ -97,7 +99,6 @@ def invoice(ctx: Ctx) -> tuple[Doc, dict]:
     for name, cents in items:
         table.blocks.append(kv(name, money(cents), indent="  ", hint="money"))
     total = sum(c for _, c in items)
-    late = ctx.variant == "past_due_invoice"
     if late:
         fee = 2500
         table.blocks.append(kv("Late fee", money(fee), indent="  ", hint="money"))

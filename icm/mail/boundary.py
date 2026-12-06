@@ -108,11 +108,13 @@ def invoice_email(cfg, index: int, matter_id: str, rng: random.Random) -> MailDo
 
 
 def dunning_letter(cfg, matter_id: str, rng: random.Random, invoice_values: dict, received: date) -> MailDocument:
-    """The demand that follows an unpaid invoice: same vendor, number and amount."""
+    """The demand that follows an unpaid invoice: same vendor, number and amount, sent after the
+    invoice's due date has passed (and no earlier than the invoice arrived)."""
     vendor, to = invoice_values["issuer"], invoice_values["recipient"]
     number, amount = invoice_values["reference_number"], invoice_values["total_amount"]
     collector = world.person(rng)
-    sent = received + timedelta(days=rng.randint(0, 3))
+    due = date.fromisoformat(invoice_values["due_date"])
+    sent = max(received, due) + timedelta(days=rng.randint(1, 10))
     cents = round(amount * 100)
     urgent = rng.random() < 0.5
     urgency = "urgent" if urgent else "time-sensitive"
