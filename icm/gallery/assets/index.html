@@ -77,11 +77,13 @@ td.v{overflow-wrap:anywhere}
     <label class="f">Document<select id="fKind"></select></label>
     <label class="f">Intent<select id="fIntent"></select></label>
     <label class="f">Search<input id="fQ" type="search" placeholder="Claim number, name, peril"></label>
-    <span class="count" id="count"></span>
+    <span class="count" id="count" role="status" aria-live="polite"></span>
   </div>
+</div></header>
+<main class="wrap">
   <div class="grid" id="grid"></div>
   <p class="note">Every person, company, policy and identifier is invented. Each page carries a margin band marking it a synthetic test document.</p>
-</div></header>
+</main>
 <dialog id="viewer" aria-labelledby="vTitle">
   <div class="vhead"><h2 id="vTitle"></h2><button id="prev" type="button">Previous file</button><button id="next" type="button">Next file</button><button id="close" type="button">Close</button></div>
   <div class="tabs" id="tabs"></div>
@@ -122,13 +124,16 @@ const opts = (id, key, label) => {
 opts("fLine", "line", "lines"); opts("fDet", "determination", "outcomes"); opts("fKind", "doc_kind", "documents"); opts("fIntent", "intent", "intents");
 
 let shown = [];
+const valueOf = id => document.getElementById(id).value;
+// A document matches when it passes every filter; a claim file is shown when one of its documents does.
+function matches(d) {
+  const q = valueOf("fQ").trim().toLowerCase();
+  return (!valueOf("fLine") || d.line === valueOf("fLine")) && (!valueOf("fDet") || d.determination === valueOf("fDet")) &&
+    (!valueOf("fKind") || d.doc_kind === valueOf("fKind")) && (!valueOf("fIntent") || d.intent === valueOf("fIntent")) &&
+    (!q || JSON.stringify([d.fields.map(f => f.value), d.peril, d.carrier]).toLowerCase().includes(q));
+}
 function render() {
-  const v = id => document.getElementById(id).value;
-  const q = v("fQ").trim().toLowerCase();
-  shown = files.filter(f => f.some(d =>
-    (!v("fLine") || d.line === v("fLine")) && (!v("fDet") || d.determination === v("fDet")) &&
-    (!v("fKind") || d.doc_kind === v("fKind")) && (!v("fIntent") || d.intent === v("fIntent")) &&
-    (!q || JSON.stringify([d.fields.map(f => f.value), d.peril, d.carrier]).toLowerCase().includes(q))));
+  shown = files.filter(f => f.some(matches));
   document.getElementById("count").textContent = `${shown.length} of ${files.length} claim files`;
   document.getElementById("grid").innerHTML = shown.length ? shown.map((f, i) => {
     const d = f[0];
@@ -140,7 +145,9 @@ function render() {
 }
 ["fLine","fDet","fKind","fIntent"].forEach(id => document.getElementById(id).addEventListener("change", render));
 document.getElementById("fQ").addEventListener("input", render);
-document.getElementById("grid").addEventListener("click", e => { const c = e.target.closest(".card"); if (c) open(+c.dataset.i, 0); });
+document.getElementById("grid").addEventListener("click", e => { const c = e.target.closest(".card"); if (c) open(+c.dataset.i, firstMatch(+c.dataset.i)); });
+// Open a filtered claim file on the document that matched the filters, not always on its first.
+function firstMatch(i) { return Math.max(0, shown[i].findIndex(matches)); }
 
 const dlg = document.getElementById("viewer");
 let cur = 0, curDoc = 0;
@@ -166,12 +173,13 @@ function open(i, j) {
   if (!dlg.open) dlg.showModal();
 }
 document.getElementById("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) open(cur, +b.dataset.k); });
-document.getElementById("prev").addEventListener("click", () => open(cur - 1, 0));
-document.getElementById("next").addEventListener("click", () => open(cur + 1, 0));
+const step = by => { const i = (cur + by + shown.length) % shown.length; open(i, firstMatch(i)); };
+document.getElementById("prev").addEventListener("click", () => step(-1));
+document.getElementById("next").addEventListener("click", () => step(1));
 document.getElementById("close").addEventListener("click", () => dlg.close());
 dlg.addEventListener("keydown", e => {
-  if (e.key === "ArrowRight") { e.preventDefault(); open(cur + 1, 0); }
-  if (e.key === "ArrowLeft") { e.preventDefault(); open(cur - 1, 0); }
+  if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+  if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
 });
 render();
 }

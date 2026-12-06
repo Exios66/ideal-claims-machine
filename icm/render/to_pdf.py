@@ -143,14 +143,23 @@ class PdfRenderer:
                 "PDF rendering needs Playwright: pip install -e '.[render]' && playwright install chromium"
             ) from exc
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch()
-        self._page = self._browser.new_page()
-        self._page.set_content(shell_html(), wait_until="load")
+        self._browser = None
+        try:
+            self._browser = self._pw.chromium.launch()
+            self._page = self._browser.new_page()
+            self._page.set_content(shell_html(), wait_until="load")
+        except BaseException:
+            # __exit__ never runs when __enter__ raises: stop what was started, then re-raise.
+            self.__exit__()
+            raise
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self._browser.close()
-        self._pw.stop()
+        try:
+            if self._browser is not None:
+                self._browser.close()
+        finally:
+            self._pw.stop()
 
     def render(self, doc: Doc, skin: Skin) -> bytes:
         self._page.evaluate(
