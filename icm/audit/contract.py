@@ -50,7 +50,8 @@ def audit(dataset_dir: str | Path) -> list[str]:
 
     extended = {r["filename"]: r for r in _read(root / "extended.jsonl")} if (root / "extended.jsonl").exists() else {}
     labels = {name: r["fields"] for name, r in extended.items()}
-    by_matter = _audit_rows(truth, default, findings, labels)
+    written = {name: r.get("content_noise", {}).get("fields", {}) for name, r in extended.items()}
+    by_matter = _audit_rows(truth, default, findings, labels, written)
     for name, record in extended.items():
         text = default.get(name, {}).get("doc_text", "")
         for field, label in record["fields"].items():
@@ -98,13 +99,15 @@ UNSCORED_STATUSES = ("unreadable", "ambiguous")
 
 
 def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
-                findings: list[str], labels: dict[str, dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
+                findings: list[str], labels: dict[str, dict[str, Any]] | None = None,
+                written: dict[str, dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
     """Row checks shared by documents and bundles: identity, routing, schema, labels verbatim.
 
     ``labels`` are each row's field labels (the sidecar or composition record), whose
     extractability status says which fields text noise left degraded or unreadable.
     """
     labels = labels or {}
+    written = written or {}
     by_matter: dict[str, list[dict[str, Any]]] = {}
     for row in truth:
         name = row["filename"]
@@ -117,6 +120,11 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
         presence = json.loads(gt["gt_presence"])
         status = {f: l.get("status", "clear") for f, l in labels.get(name, {}).items()}
         unreadable = [f for f in contract.FIELD_TYPES if status.get(f) in UNSCORED_STATUSES]
+        # Content noise: a field the claimant did not know is absent, on purpose.
+        unknown = [f for f, c in written.get(name, {}).items() if c["kind"] == "unknown"]
+        for f, c in written.get(name, {}).items():
+            if c["kind"] == "misstate" and status.get(f) not in ("misstated", "degraded", "unreadable"):
+                findings.append(where + f"{f} was misstated on the page but is not labelled misstated")
 
         if row["document_id"] != mailroom.document_id(name):
             findings.append(where + "document_id does not follow the mailroom rule")
@@ -134,10 +142,11 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
         # insurance_claim/core@v4: a document that speaks for the claim states all seven core fields.
         # Under text noise a core field may be unreadable instead; the document then goes to review.
         if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
-            missing = [f for f in contract.CORE_FIELDS if presence.get(f) != "populated" and f not in unreadable]
+            missing = [f for f in contract.CORE_FIELDS
+                       if presence.get(f) != "populated" and f not in unreadable and f not in unknown]
             if missing:
                 findings.append(where + f"claim-level document lacks core v4 fields: {missing}")
-        lost_core = [f for f in contract.CORE_FIELDS if f in unreadable]
+        lost_core = [f for f in contract.CORE_FIELDS if f in unreadable or f in unknown]
         if lost_core and (row.get("review_expected"), row.get("expected_stage")) != ("true", "review"):
             findings.append(where + f"core fields {lost_core} are unreadable but the document is not routed to review")
         if row.get("review_expected") == "true" and not row.get("review_reason"):

@@ -42,6 +42,10 @@ class GenConfig(BaseModel):
     #: flattening, "T3" OCR-like, "T4" heavy. The same config at each grade gives a paired set:
     #: the same claims, documents and filenames, only the text and its labels degraded.
     text_grade: str = "T0"
+    #: Content noise (spec section 9, layer 1): the chance that each field a claimant writes on
+    #: the cover letter or claim form is reformatted, misstated, made ambiguous or left unknown.
+    #: Printed in the text and the PDF alike. 0 leaves every document as the claim states it.
+    content_noise_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     #: Image grade of the page images (spec section 9): "Q1" born-digital; "Q2" office scan,
     #: "Q3" mailroom scan, "Q4" fax, "Q5" phone photo. Q2-Q5 ship degraded page images and make
     #: ``doc_text`` what OCR (the tesseract binary) reads from them; they need renditions
