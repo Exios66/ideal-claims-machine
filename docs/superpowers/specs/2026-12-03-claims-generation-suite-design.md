@@ -534,6 +534,10 @@ reasons are in `docs/superpowers/plans/2026-12-06-dfe-other-bin-correspondence-s
 - **Correspondence** (`icm/mail/correspondence.py`, `icm/mail/handwritten.py`): all nine
   subclasses as threads, typed and about a fifth by hand (lined paper, notecards, memo pads),
   every field labelled by construction and verbatim.
+- **Foreign documents and panning seeds**: unrelated `other` mail in a claim file's envelope,
+  listed by the claim's package under `foreign` for the DFE to flag and detach; `other` documents
+  inside correspondence threads that routing must leave in the bin. Both opt in by rate and
+  leave every other document unchanged.
 - **The balance set** (`configs/mailroom-balance.yaml`): correspondence at least 30 / 40 / 40 per
   subclass and set, the other bin in every set, defective claim files; checked by
   `icm coverage` floors in `scripts/check.sh`.

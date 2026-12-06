@@ -442,6 +442,7 @@ def _with_proposed_classes(tmp_path):
 
 
 def test_other_bin_scores_perfectly_under_dojo(tmp_path):
+    pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
     from mailroom_dojo.field_scoring import score_extraction
 
     from icm.classes import spec_for
@@ -466,6 +467,52 @@ def test_other_bin_scores_perfectly_under_dojo(tmp_path):
         assert result.audit_support["verified_precision"] == 1.0, (where, result.audit_support)
         seen.add((row["expected"], row["expected_subclass"]))
     assert {c for c, _ in seen} == {"other", "correspondence", "insurance_claim"}
+
+
+def test_foreign_documents_and_panning_seeds_score_perfectly_under_dojo(tmp_path):
+    """Unrelated mail in a claim's envelope and other documents inside threads: class ``other``
+    wherever they arrive, scored 1.0 on the profile with the proposed class, and imported with
+    nothing refused."""
+    pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
+    from mailroom_dojo.field_scoring import score_extraction
+
+    from icm.classes.registry import OTHER
+    from icm.config import CorrespondenceMailConfig
+    from icm.export.hub import export_hub
+    from icm.export.mail import decode_fields
+
+    profile = _with_proposed_classes(tmp_path)
+    data = tmp_path / "data"
+    write_dataset(GenConfig(n_claims=30, seed=73, lob_weights=ALL_LINES, foreign_document_rate=0.5,
+                            correspondence_mail=CorrespondenceMailConfig(n_matters=40, panning_seed_rate=0.5)), data)
+    text = {r["filename"]: r["doc_text"] for r in map(json.loads, (data / "default.jsonl").read_text().splitlines())}
+    groups = set()
+    ext = {r["filename"]: r for r in map(json.loads, (data / "extended.jsonl").read_text().splitlines())}
+    for row in map(json.loads, (data / "ground_truth.jsonl").read_text().splitlines()):
+        if row["expected"] != "other":
+            continue
+        truth = decode_fields(row["gt_fields"], dict(OTHER.field_types))
+        result = score_extraction(profile, "other", truth, truth, doc_text=text[row["filename"]],
+                                  subclass=row["expected_subclass"])
+        assert result.overall_score == 1.0, (row["filename"], result.field_scores)
+        assert result.audit_support["verified_precision"] == 1.0, (row["filename"], result.audit_support)
+        groups.add(ext[row["filename"]]["expectations"]["calibration_group"])
+    assert groups == {"foreign_document", "panning_seed"}
+    pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
+    hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
+    from mailroom_labels.profile import load_profile
+
+    layout = tmp_path / "hub-layout"
+    export_hub(data, layout)
+    pins = {"0" * 40: {p.relative_to(layout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in layout.rglob("*") if p.is_file()}}
+    profile_path = CLIENT / "profile.yaml"
+    built = hub.build_hub(
+        tmp_path / "snapshot", dataset_dir=layout, default_dir=layout, profile=load_profile(profile_path),
+        profile_sha256=hashlib.sha256(profile_path.read_bytes()).hexdigest(),
+        repository=contract.SOURCE_CORPUS, revision="0" * 40, pins=pins,
+    )
+    assert built.source["unparseable_gt_fields"] == [] and not built.source["text_unverified_documents"]
 
 
 def test_other_bin_imports_into_dojo_with_its_split(tmp_path):
