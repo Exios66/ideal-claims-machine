@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
 from icm.audit.contract import audit
 from icm.config import GenConfig, load_config
 from icm.export.mailroom import write_dataset
-from icm.generate import generate
+from icm.generate import generate, generate_claim
 from icm.packet.plan import reached_amount_review
 from icm.schema import contract
 from icm.templates import library
@@ -151,6 +152,38 @@ def test_new_lines_use_dojo_vocabularies():
         assert line.claim_type in contract.CLAIM_TYPES
         assert contract.subclass_for(line.key) not in contract.CMS_SOURCE_TABLES
         assert set(line.base_documents) <= set(ref.ATTACHMENT_LABELS)
+
+
+def test_a_life_letter_is_addressed_to_the_beneficiary_not_the_decedent():
+    cfg = GenConfig(n_claims=15, seed=4, defect_rate=0.0, lob_weights={"life": 1.0})
+    for index in range(cfg.n_claims):
+        gen = generate_claim(cfg, index)
+        if gen.claim.claimant.name == gen.claim.insured.name:
+            continue
+        letter = next(d for d in gen.documents if d.doc_kind == "determination_letter")
+        assert f"Dear {gen.claim.claimant.name}," in letter.doc_text
+        assert f"Dear {gen.claim.insured.name}," not in letter.doc_text
+        return
+    raise AssertionError("every life claim used the insured as the claimant")
+
+
+def test_post_loss_travel_receipts_are_not_dated_when_the_policy_was_bought():
+    cfg = GenConfig(n_claims=30, seed=6, defect_rate=0.0, lob_weights={"travel": 1.0})
+    seen = set()
+    for index in range(cfg.n_claims):
+        gen = generate_claim(cfg, index)
+        receipt = next((d for d in gen.documents if d.doc_kind == "receipts"), None)
+        if receipt is None:
+            continue
+        paid = date.fromisoformat(next(line.split(": ", 1)[1] for line in receipt.doc_text.splitlines()
+                                       if line.startswith("Date Paid:")))
+        peril = gen.claim.loss.peril
+        seen.add(peril)
+        if peril in {"lost_baggage", "trip_interruption"}:
+            assert paid >= gen.claim.loss.date_of_loss
+        else:
+            assert paid == gen.claim.policy.effective
+    assert {"lost_baggage", "trip_interruption", "trip_cancellation_illness"} <= seen
 
 
 def test_adjuster_report_says_when_no_proof_was_received(claims):

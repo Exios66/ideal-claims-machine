@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from icm import generate as generate_mod
 from icm.audit.contract import audit
 from icm.cli import main
 from icm.config import GenConfig, load_config
@@ -278,3 +279,83 @@ def test_a_selected_defect_is_never_silently_skipped():
     for index in range(cfg.n_claims):
         gen = generate_claim(cfg, index)
         assert gen.defect is not None and gen.defect.kind == "below_deductible"
+
+
+def test_checklist_entries_are_printed_in_the_letter(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    truth = {r["filename"]: r for r in rows(tmp_path, "ground_truth.jsonl")}
+    for row in rows(tmp_path, "default.jsonl"):
+        checklist = decode_gt_fields(truth[row["filename"]]["gt_fields"])["claim_checklist"]
+        for entry in checklist:
+            assert entry in row["doc_text"], (row["filename"], entry)
+
+
+def test_the_last_redraw_is_kept_when_it_is_eligible(monkeypatch):
+    calls = {"n": 0}
+    real = generate_mod._selectable
+
+    def selectable(cfg, claim):
+        calls["n"] += 1
+        if calls["n"] <= generate_mod.MAX_REDRAWS:
+            return []
+        return real(cfg, claim)
+
+    monkeypatch.setattr(generate_mod, "_selectable", selectable)
+    gen = generate_claim(GenConfig(n_claims=1, seed=1, defect_rate=1.0), 0)
+    assert calls["n"] == generate_mod.MAX_REDRAWS + 1
+    assert gen.defect is not None
+
+
+def test_redraws_still_fail_when_nothing_eligible_is_drawn(monkeypatch):
+    monkeypatch.setattr(generate_mod, "_selectable", lambda cfg, claim: [])
+    with pytest.raises(ValueError, match="none of the selected defect kinds"):
+        generate_claim(GenConfig(n_claims=1, seed=1, defect_rate=1.0), 0)
+
+
+def test_audit_reports_labels_that_do_not_decode(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["gt_fields"]["denial_reasons"] = "["
+        rows[1]["gt_fields"]["gt_presence"] = "{"
+        rows[2]["gt_fields"]["gt_presence"] = "[]"
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    findings = audit(tmp_path)
+    assert sum("gt_fields do not decode" in f for f in findings) == 2
+    assert any("gt_presence is not a mapping" in f for f in findings)
+
+
+def test_audit_checks_the_normalized_text_digest(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["normalized_text_sha256"] = "0" * 64
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    assert any("normalized_text_sha256 does not match the text" in f for f in audit(tmp_path))
+
+
+def test_audit_checks_the_determination_label_against_the_claim(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    changed = []
+
+    def corrupt(rows):
+        for row in rows:
+            if decode_gt_fields(row["gt_fields"])["coverage_determination"] == "approved":
+                row["gt_fields"]["coverage_determination"] = "pending"  # a valid word, the wrong answer
+                changed.append(row["filename"])
+                return
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    assert changed
+    findings = audit(tmp_path)
+    assert any(f.startswith(changed[0]) and "is not the claim's re-derived determination 'approved'" in f
+               for f in findings)
+
+
+def test_every_checklist_entry_has_its_printed_span(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    for ext in rows(tmp_path, "extended.jsonl"):
+        label = ext["fields"]["claim_checklist"]
+        assert label["as_printed"] == (label["value"] or []), ext["filename"]
