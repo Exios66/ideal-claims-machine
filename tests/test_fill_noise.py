@@ -114,3 +114,26 @@ def test_paper_handling_marks_the_scan():
 def test_fill_noise_needs_the_pdf():
     with pytest.raises(ValidationError, match="add the pdf rendition"):
         GenConfig(fill_noise_rate=0.5)
+
+
+def test_the_received_stamp_date_does_not_follow_the_locale():
+    """The stamp's month was ``%b``, which follows the process locale (``MÄR`` under de_DE), so
+    the same plan rendered different text and PDF bytes on another machine."""
+    import locale
+    from datetime import date
+
+    from icm.noise.fill import stamp_date
+
+    english = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+    assert [stamp_date(date(2024, m, 5)) for m in range(1, 13)] == [f"{m} 05 2024" for m in english]
+    saved = locale.setlocale(locale.LC_TIME)
+    for name in ("de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8"):
+        try:
+            locale.setlocale(locale.LC_TIME, name)
+        except locale.Error:
+            continue
+        try:
+            assert stamp_date(date(2024, 3, 5)) == "MAR 05 2024"
+            assert stamp_date(date(2024, 12, 5)) == "DEC 05 2024"
+        finally:
+            locale.setlocale(locale.LC_TIME, saved)

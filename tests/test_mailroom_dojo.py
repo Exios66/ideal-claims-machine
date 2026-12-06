@@ -194,9 +194,10 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles, file_defect_rat
     source = manifest.source
     assert source["unparseable_gt_fields"] == []
     assert source["text_check"]["verified"] == source["rows"] and not source["text_unverified_documents"]
-    if file_defect_rate:
+    if file_defect_rate and bundles:
         # Two documents of a package that contradict each other leave its value ambiguous: unscored.
-        assert set(source["presence_mapped"]) <= {"pending_annotation->unlabeled"}
+        # The defective set holds such packages, so the mapping must have happened.
+        assert set(source["presence_mapped"]) == {"pending_annotation->unlabeled"}
     else:
         assert source["presence_mapped"] == {}, "a pending_annotation label reached dojo"
 

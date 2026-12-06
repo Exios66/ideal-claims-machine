@@ -58,6 +58,9 @@ def audit(dataset_dir: str | Path) -> list[str]:
     for name, record in extended.items():
         text = default.get(name, {}).get("doc_text", "")
         for field, label in record["fields"].items():
+            if len(label["spans"]) != len(label["as_printed"]):
+                findings.append(f"{name}: {field} has {len(label['spans'])} spans for "
+                                f"{len(label['as_printed'])} printed values")
             for (start, end), printed in zip(label["spans"], label["as_printed"]):
                 if text[start:end] != printed:
                     findings.append(f"{name}: {field} span does not hold its printed value")
@@ -430,6 +433,9 @@ def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dic
                 1 for d in documents.values() if d["matter_id"] == row["matter_id"]):
             findings.append(where + "a claim file leaves out one of its matter's documents")
         for field, label in record["fields"].items():
+            if len(label["spans"]) != len(label["as_printed"]):
+                findings.append(where + f"{field} has {len(label['spans'])} spans for "
+                                f"{len(label['as_printed'])} printed values")
             for (start, end), printed in zip(label["spans"], label["as_printed"]):
                 if text[start:end] != printed:
                     findings.append(where + f"{field} span does not hold its printed value")
@@ -527,6 +533,8 @@ def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[s
             findings.append(where + f"disposition {row['disposition']!r}, the file defect calls for {want!r}")
         flag = (dfe_spec.CONFLICT_FLAGS.get(file_defect.get("field", "")) if defect == "conflict"
                 else defect if defect in ("stray", "duplicate") else None)
+        if defect == "conflict" and flag is None:
+            findings.append(where + f"the conflict on {file_defect.get('field')!r} has no forensic flag")
         if flag is not None and flag not in row["flags"]:
             findings.append(where + f"the {defect} file defect calls for flag {flag!r}")
     bundle_docs: dict[str, set[str]] = {}
