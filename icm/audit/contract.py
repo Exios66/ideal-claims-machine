@@ -32,7 +32,9 @@ def audit(dataset_dir: str | Path) -> list[str]:
     findings: list[str] = []
     manifest = json.loads((root / "manifest.json").read_text())
     for name, info in manifest["files"].items():
-        if hashlib.sha256((root / name).read_bytes()).hexdigest() != info["sha256"]:
+        if not (root / name).is_file():
+            findings.append(f"{name}: listed in the manifest but missing")
+        elif hashlib.sha256((root / name).read_bytes()).hexdigest() != info["sha256"]:
             findings.append(f"{name}: sha256 differs from the manifest")
 
     default_rows = _read(root / "default.jsonl")
@@ -116,8 +118,12 @@ def audit(dataset_dir: str | Path) -> list[str]:
             if set(row["related_document_ids"]) != siblings or not siblings <= ids:
                 findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
 
+    wants_pdf = "pdf" in manifest.get("config", {}).get("renditions", [])
     if (root / "renditions.jsonl").exists():
         findings += audit_renditions(root, default)
+    elif wants_pdf or (root / "pdf").exists() or (root / "pages").exists():
+        # Rendered files that nothing indexes cannot be checked against their text or hashes.
+        findings.append("renditions.jsonl is missing: the rendered PDFs and page images cannot be audited")
 
     for line in _read(root / "claims.jsonl"):
         again = rederive(line["claim"])
@@ -141,7 +147,11 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
     from ..render.to_pdf import PROVENANCE_SUBJECT, VENDORED_FONT_NAMES, pdf_text
 
     findings: list[str] = []
-    for record in _read(root / "renditions.jsonl"):
+    records = _read(root / "renditions.jsonl")
+    unrendered = sorted(set(default) - {r["filename"] for r in records})
+    if unrendered:
+        findings.append(f"renditions.jsonl has no record for {len(unrendered)} document(s), e.g. {unrendered[0]}")
+    for record in records:
         where = f"{record['filename']}: "
         data = (root / record["pdf"]["path"]).read_bytes()
         if hashlib.sha256(data).hexdigest() != record["pdf"]["sha256"]:

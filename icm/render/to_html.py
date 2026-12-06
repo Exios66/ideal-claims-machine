@@ -31,12 +31,16 @@ def _runs(runs: list[Run]) -> str:
 
 def _kv_cell(kv: KV, design: str) -> str:
     cls = f"kv {kv.hint}".strip()
-    return (f'<div class="{cls}"><span class="k">{escape(kv.label)}:</span> '
+    # The text's leading spaces become a left inset of the same width (whitespace is not text in a PDF).
+    style = f' style="padding-left:{len(kv.indent)}ch"' if kv.indent else ""
+    return (f'<div class="{cls}"{style}><span class="k">{escape(kv.label)}:</span> '
             f'<span class="v">{_runs(kv.runs)}</span></div>')
 
 
 def _li(block: Bullet) -> str:
-    """The bullet's own marker is printed as text, as in doc_text ("  - ")."""
+    """The bullet's marker is printed as text, as in doc_text ("  - "). Its leading spaces are the
+    list's indent, which ``ul.bl`` draws, so only the marker itself is text: the PDF's words, and
+    their order, stay exactly those of doc_text (the audit compares them)."""
     marker = escape(block.prefix.strip())
     return f'<li><span class="bm">{marker}</span> {_runs(block.runs)}</li>' if marker else f"<li>{_runs(block.runs)}</li>"
 
