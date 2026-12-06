@@ -91,8 +91,9 @@ def medical_bill(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLab
     d.blank()
     if items:
         total = _items_table(d, "Services:", items)
-    else:  # nothing claimed for treatment: the visit went to the patient's own health plan
-        d.section("Services:", kind="table").blocks.append(kv("Injury evaluation visit", "Billed to health plan", indent="  "))
+    else:  # nothing claimed for treatment: the patient's own health plan paid, so nothing is owed here
+        d.section("Services:", kind="table").blocks.append(
+            kv("Injury evaluation visit", "Paid by patient's health plan; no charge", indent="  "))
         total = 0
     d.kv("Total Charges", money(total), hint="total")
     d.line("Please include the account number with any payment.", role="note")
