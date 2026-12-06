@@ -40,8 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     cov = sub.add_parser("coverage", help="what a dataset adds per class, subclass and set, and its field evidence")
     cov.add_argument("dataset", help="dataset directory")
     cov.add_argument("--baseline", help="a dojo split's assignments.jsonl, e.g. splits/runbook-v2/assignments.jsonl")
-    cov.add_argument("--floor", type=int, default=0, help="least documents per class/subclass cell in each set")
-    cov.add_argument("--max-dominant", type=float, help="most share one value of a label field may hold")
+    cov.add_argument("--floor", action="append", default=[],
+                     help="least documents per class/subclass cell in each set: N for every cell, or "
+                          "CLASS[/SET]=N, repeated (e.g. correspondence/dev=30 --floor other=3)")
+    cov.add_argument("--max-dominant", action="append", default=[],
+                     help="most share one value of a label field may hold: X for every class, or CLASS=X, repeated")
     pri = sub.add_parser("primer", help="write the other-bin and attachment templates catalog and primer")
     pri.add_argument("dataset", help="dataset directory (examples come from its dev set)")
     pri.add_argument("--out", required=True, help="directory for other-templates.json, attachment-templates.json and the primer")
@@ -91,9 +94,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "coverage":
-        from .audit.balance import coverage
+        from .audit.balance import coverage, parse_floors
 
-        report = coverage(args.dataset, args.baseline, floor=args.floor, max_dominant=args.max_dominant)
+        floor = parse_floors(args.floor) if args.floor else 0
+        ceiling = parse_floors(args.max_dominant, float) if args.max_dominant else None
+        report = coverage(args.dataset, args.baseline, floor=floor, max_dominant=ceiling)
         print(json.dumps(report, indent=2))
         return 1 if report["failures"] else 0
 

@@ -191,3 +191,37 @@ def test_standalone_field_keeps_its_indent():
 
     assert 'style="padding-left:2ch"' in _kv_cell(KV("Total", [F("claimed_amount", "$1.00")], indent="  "), "form")
     assert "style=" not in _kv_cell(KV("Total", [F("claimed_amount", "$1.00")]), "form")
+
+
+def test_gallery_shows_every_class_its_set_and_the_dfe_archive(tmp_path):
+    """A mixed dataset (claim files, the other bin, typed and handwritten correspondence): each
+    document lists its own class's fields, its set and how it was written; claim files alone
+    count as claim files and carry their nested archive package."""
+    from icm import splits
+    from icm.classes import spec_for
+    from icm.config import CorrespondenceMailConfig, OtherMailConfig
+    from icm.gallery.build import build_gallery
+
+    cfg = GenConfig(n_claims=3, seed=13, defect_rate=0.7, renditions=["text", "pdf", "png"],
+                    splits=splits.SplitConfig(split_id="icm-test"),
+                    other_mail=OtherMailConfig(n_matters=6),
+                    correspondence_mail=CorrespondenceMailConfig(n_matters=6, handwritten_rate=0.5))
+    write_dataset(cfg, tmp_path / "data")
+    summary = build_gallery(tmp_path / "data", tmp_path / "gallery")
+    data = json.loads((tmp_path / "gallery" / "data.js").read_text().removeprefix("window.ICM_DATA=").rstrip(";\n"))
+    docs = data["docs"]
+    assert set(summary["by_class"]) == {"insurance_claim", "other", "correspondence"}
+    assert summary["labels"]["needs_annotation"] == 0
+    for doc in docs:
+        assert [f["name"] for f in doc["fields"]] == list(spec_for(doc["class"]).field_types), doc["filename"]
+        assert doc["set"] in ("dev", "calibration", "heldout") and doc["images"]
+        assert bool(doc["line"]) == (doc["stream"] == "claims")
+    assert {d["handwritten"] for d in docs if d["class"] == "correspondence"} == {"typed", "handwritten"}
+    claim_files = {d["matter"] for d in docs if d["stream"] == "claims"}
+    assert summary["claim_files"] == len(claim_files) == 3
+    assert set(data["archive"]) == claim_files
+    role = {d["id"]: d["group_role"] for d in docs}
+    for matter, package in data["archive"].items():
+        assert role[package["parent"]["document_id"]] == "claim_form"
+        assert {d["document_id"] for d in [package["parent"], *package["attachments"]]} <= {
+            d["id"] for d in docs if d["matter"] == matter}

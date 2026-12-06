@@ -11,7 +11,10 @@
    IDEA: a scientific plate drawer: each claim file is a plate of pages with its labels as the caption.
    PICTURE: the rendered pages themselves, large, with their ground-truth labels beside them.
    COLOUR and TYPE: white, ink #10131a, carmine for denials, prussian for approvals; Literata throughout.
-   LAYOUT: figures and filters first, then a grid of claim files; a viewer opens a file's pages and labels. */
+   LAYOUT: figures and filters first, then a grid of matters (claim files, threads, other-bin mail);
+   a viewer opens a matter's pages, labels and, for a claim file, the DFE's nested archive package. */
+.tree{list-style:none;padding-left:0;margin:6px 0 14px}.tree ul{list-style:none;padding-left:18px;border-left:1px solid var(--rule);margin:4px 0 4px 6px}
+.tree li{margin:3px 0}.tree .flag{color:var(--car)}
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e7e9ee);--mute:light-dark(#5b606b,#a2a8b3);
 --rule:light-dark(#dfe1e6,#2a2f38);--panel:light-dark(#f6f7f9,#161a21);--car:light-dark(#c1121f,#ff5a63);--pru:light-dark(#0b4f8a,#6fb0ee);--ochre:light-dark(#9a6a00,#e0b04a)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -68,15 +71,20 @@ td.v{overflow-wrap:anywhere}
 </head>
 <body>
 <header class="band"><div class="wrap">
-  <h1 id="title">Synthetic claim files</h1>
+  <h1 id="title">Synthetic mailroom documents</h1>
   <p class="lede" id="lede">Loading the generated documents…</p>
   <div class="figs" id="figs"></div>
   <div class="filters" role="group" aria-label="Filters">
+    <label class="f">Class<select id="fClass"></select></label>
+    <label class="f">Subclass<select id="fSub"></select></label>
+    <label class="f">Set<select id="fSet"></select></label>
+    <label class="f">Written<select id="fHand"></select></label>
+    <label class="f">Forensic flag<select id="fFlag"></select></label>
     <label class="f">Line<select id="fLine"></select></label>
     <label class="f">Determination<select id="fDet"></select></label>
     <label class="f">Document<select id="fKind"></select></label>
     <label class="f">Intent<select id="fIntent"></select></label>
-    <label class="f">Search<input id="fQ" type="search" placeholder="Claim number, name, peril"></label>
+    <label class="f">Search<input id="fQ" type="search" placeholder="Claim number, name, subject"></label>
     <span class="count" id="count" role="status" aria-live="polite"></span>
   </div>
 </div></header>
@@ -100,13 +108,14 @@ const files = [...new Map(docs.map(d => [d.matter, null])).keys()].map(m => docs
 const fieldOf = (d, n) => (d.fields.find(f => f.name === n) || {}).value;
 // The claim number of a claim file: from the first document that states one (a cover letter is
 // sent before a number is assigned, so it may not be the first document).
-const claimNo = f => (f.map(d => fieldOf(d, "claim_number")).find(v => v !== null && v !== "" && v !== undefined)) || "no claim number";
+const claimNo = f => f[0].class !== "insurance_claim" ? f[0].matter :
+  (f.map(d => fieldOf(d, "claim_number")).find(v => v !== null && v !== "" && v !== undefined)) || "no claim number";
 const L = S.labels || {};
 
 document.getElementById("title").textContent =
-  `${S.claim_files} claim files, ${S.documents} documents, ${L.needs_annotation === 0 ? "no field left to label" : (L.needs_annotation ?? "?") + " fields left to label"}`;
+  `${S.matters ?? S.claim_files} matters, ${S.documents} documents, ${L.needs_annotation === 0 ? "no field left to label" : (L.needs_annotation ?? "?") + " fields left to label"}`;
 document.getElementById("lede").textContent =
-  `Dataset ${S.dataset} · generator ${S.generator} · seed ${S.seed}. Labels are assigned by the generator as each value is printed, so every document arrives labelled for routing and for all ${docs[0] ? docs[0].fields.length : 17} extraction fields.`;
+  `Dataset ${S.dataset} · generator ${S.generator} · seed ${S.seed}. Labels are assigned by the generator as each value is printed, so every document arrives labelled for routing and for every extraction field of its class.`;
 
 const DET = ["approved","partial","denied","pending"];
 const detColor = {approved:"var(--pru)",partial:"var(--ochre)",denied:"var(--car)",pending:"var(--mute)"};
@@ -117,36 +126,43 @@ const lines = Object.entries(S.by_line || {}).map(([k, v]) => `${esc(human(k))} 
 document.getElementById("figs").innerHTML = `
   <div class="fig1"><b>${esc(L.decided ?? "")}<span> / ${esc(L.field_labels ?? "")}</span></b><span>field labels decided by construction</span></div>
   <div class="fig1"><b>${esc(S.claim_files)}</b><span>claim files: ${lines}</span></div>
+  <div class="fig1"><b>${esc(S.documents)}</b><span>${Object.entries(S.by_class || {}).map(([k, v]) => `${esc(human(k))} ${v}`).join(" · ")}</span></div>
   <div class="fig1"><b>${esc(S.documents)}</b><span>documents, each a PDF, page images and text</span></div>
   <div class="fig1" style="grid-column:span 2"><span>Determination per claim file</span><div class="stack">${bar}</div><div class="legend">${legend}</div></div>`;
 
 const opts = (id, key, label) => {
-  const vals = [...new Set(docs.map(d => d[key]))].sort();
+  const vals = [...new Set(docs.flatMap(d => Array.isArray(d[key]) ? d[key] : [d[key]]))].filter(v => v !== "").sort();
   document.getElementById(id).innerHTML = `<option value="">All ${label}</option>` + vals.map(v => `<option value="${esc(v)}">${esc(human(v))}</option>`).join("");
 };
-opts("fLine", "line", "lines"); opts("fDet", "determination", "outcomes"); opts("fKind", "doc_kind", "documents"); opts("fIntent", "intent", "intents");
+opts("fClass", "class", "classes"); opts("fSub", "subclass", "subclasses"); opts("fSet", "set", "sets");
+opts("fHand", "handwritten", "typed and handwritten"); opts("fFlag", "flags", "flags"); opts("fLine", "line", "lines"); opts("fDet", "determination", "outcomes"); opts("fKind", "doc_kind", "documents"); opts("fIntent", "intent", "intents");
 
 let shown = [];
 const valueOf = id => document.getElementById(id).value;
 // A document matches when it passes every filter; a claim file is shown when one of its documents does.
 function matches(d) {
   const q = valueOf("fQ").trim().toLowerCase();
-  return (!valueOf("fLine") || d.line === valueOf("fLine")) && (!valueOf("fDet") || d.determination === valueOf("fDet")) &&
+  return (!valueOf("fClass") || d.class === valueOf("fClass")) && (!valueOf("fSub") || d.subclass === valueOf("fSub")) &&
+    (!valueOf("fSet") || d.set === valueOf("fSet")) && (!valueOf("fHand") || d.handwritten === valueOf("fHand")) &&
+    (!valueOf("fFlag") || d.flags.includes(valueOf("fFlag"))) && (!valueOf("fLine") || d.line === valueOf("fLine")) && (!valueOf("fDet") || d.determination === valueOf("fDet")) &&
     (!valueOf("fKind") || d.doc_kind === valueOf("fKind")) && (!valueOf("fIntent") || d.intent === valueOf("fIntent")) &&
-    (!q || JSON.stringify([d.fields.map(f => f.value), d.peril, d.carrier]).toLowerCase().includes(q));
+    (!q || JSON.stringify([d.matter, d.fields.map(f => f.value), d.peril, d.carrier]).toLowerCase().includes(q));
 }
 function render() {
   shown = files.filter(f => f.some(matches));
-  document.getElementById("count").textContent = `${shown.length} of ${files.length} claim files`;
+  document.getElementById("count").textContent = `${shown.length} of ${files.length} matters`;
   document.getElementById("grid").innerHTML = shown.length ? shown.map((f, i) => {
     const d = f[0];
     const thumbs = f.slice(0, 2).map(x => `<img loading="lazy" alt="First page of ${esc(human(x.doc_kind))}" src="${esc(x.images[0].thumb)}">`).join("");
     return `<button class="card" type="button" data-i="${i}"><div class="thumbs">${thumbs}</div>
-      <h3>${esc(claimNo(f))}</h3><p>${esc(human(d.line))} · ${esc(human(d.peril))} · ${f.length} documents</p>
-      <p>${esc(d.carrier)}</p><span class="badge ${esc(d.determination)}">${esc(d.determination)}${d.defect ? " · " + esc(human(d.defect)) : ""}</span></button>`;
+      <h3>${esc(claimNo(f))}</h3>${d.class === "insurance_claim"
+        ? `<p>${esc(human(d.line))} · ${esc(human(d.peril))} · ${f.length} documents</p>
+      <p>${esc(d.carrier)}</p><span class="badge ${esc(d.determination)}">${esc(d.determination)}${d.defect ? " · " + esc(human(d.defect)) : ""}</span>`
+        : `<p>${esc(human(d.class))} · ${f.map(x => esc(human(x.subclass))).join(", ")}</p>
+      <span class="badge">${esc(d.set || d.split)}${f.some(x => x.handwritten === "handwritten") ? " · handwritten" : ""}</span>`}</button>`;
   }).join("") : `<p class="empty">No claim file matches these filters.</p>`;
 }
-["fLine","fDet","fKind","fIntent"].forEach(id => document.getElementById(id).addEventListener("change", render));
+["fClass","fSub","fSet","fHand","fFlag","fLine","fDet","fKind","fIntent"].forEach(id => document.getElementById(id).addEventListener("change", render));
 document.getElementById("fQ").addEventListener("input", render);
 document.getElementById("grid").addEventListener("click", e => { const c = e.target.closest(".card"); if (c) open(+c.dataset.i, firstMatch(+c.dataset.i)); });
 // Open a filtered claim file on the document that matched the filters, not always on its first.
@@ -165,14 +181,27 @@ function open(i, j) {
     (d.pdf ? `<p><a href="${esc(d.pdf)}">Open the PDF</a></p>` : "");
   const meta = [["Class", d.class], ["Subclass", d.subclass], ["Intent", d.intent], ["Group role", d.group_role],
     ["Position", `${d.position} of ${d.size} in ${d.matter}`], ["Specialist", d.specialist], ["Stage", d.stage],
-    ["Review", d.review], ["Split", d.split], ["Outcome", `${d.determination}${d.reasons.length ? " (" + d.reasons.join(", ") + ")" : ""}`],
+    ["Review", d.review], ["Split", d.split], ["Set", d.set || "none"],
+    ["Written", d.handwritten + (d.hand ? ` (${d.hand.replace("ICM Hand ", "")}, ${human(d.paper)})` : "")],
+    ["Forensic flags", d.flags.length ? d.flags.join(", ") : "none"], ["Disposition", d.disposition || "n/a"], ["Outcome", `${d.determination}${d.reasons.length ? " (" + d.reasons.join(", ") + ")" : ""}`],
     ["Defect", d.defect || "none"], ["Document id", d.id]];
   const show = v => Array.isArray(v) ? (v.length ? v.map(x => `<div>• ${esc(x)}</div>`).join("") : "[ ]") : (v === null || v === "" ? "null" : esc(v));
   const pkgs = ((window.ICM_DATA.packages || {})[d.matter] || []).map(p => {
     const name = `${esc(human(p.kind))} (${p.size} documents)`;
     return `<li>${p.pdf ? `<a href="${esc(p.pdf)}">${name}</a>` : name}: ${p.documents.map(k => esc(human(k))).join(", ")}</li>`;
   }).join("");
-  document.getElementById("labels").innerHTML =
+  // The DFE's archive package: the claim form as parent, its attachments nested beneath it.
+  const A = (window.ICM_DATA.archive || {})[d.matter];
+  const member = m => `${esc(human(m.attachment_kind || m.group_role || ""))}` +
+    (m.flags && m.flags.length ? ` <span class="flag">${m.flags.map(esc).join(", ")}</span>` : "") +
+    (m.disposition && m.disposition !== "keep" ? ` → ${esc(human(m.disposition))}` : "");
+  const tree = A ? `<p class="note">Archive package (DFE): the claim form with its attachments as nested relations</p>
+    <ul class="tree"><li><b>claim form</b> ${esc(A.claim_number)}<ul>${
+      A.attachments.map(m => `<li>${member(m)}</li>`).join("")}${
+      A.correspondence.map(m => `<li>${member(m)}</li>`).join("")}</ul></li>${
+      A.carrier_documents.length ? `<li>carrier documents: ${A.carrier_documents.map(member).join(", ")}</li>` : ""}${
+      A.detached.length ? `<li>detached: ${A.detached.map(member).join(", ")}</li>` : ""}</ul>` : "";
+  document.getElementById("labels").innerHTML = tree +
     (pkgs ? `<p class="note">Claim packages, each read as one input:</p><ul class="pkgs">${pkgs}</ul>` : "") +
     `<dl class="meta">${meta.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
      <table><thead><tr><th>Field</th><th>Label</th><th>Presence</th></tr></thead><tbody>${
