@@ -23,6 +23,8 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--text-grade", help="override the config's text_grade: T0 (clean) to T4 (heavy)")
     gen.add_argument("--content-noise-rate", type=float, help="override the config's content_noise_rate (0 to 1)")
     gen.add_argument("--fill-noise-rate", type=float, help="override the config's fill_noise_rate (0 to 1; needs pdf)")
+    gen.add_argument("--file-defect-rate", type=float,
+                     help="override the config's file_defect_rate (0 to 1): conflicting, stray or duplicate attachments")
     gen.add_argument("--image-grade", help="override the config's image_grade: Q1 (born-digital) to Q5 (phone photo)")
     gal = sub.add_parser("gallery", help="build a browsable gallery of a rendered dataset")
     gal.add_argument("dataset", help="dataset directory generated with renditions text,pdf,png")
@@ -43,7 +45,8 @@ def main(argv: list[str] | None = None) -> int:
                                          ("renditions", renditions), ("text_grade", args.text_grade),
                                          ("image_grade", args.image_grade),
                                          ("content_noise_rate", args.content_noise_rate),
-                                         ("fill_noise_rate", args.fill_noise_rate))
+                                         ("fill_noise_rate", args.fill_noise_rate),
+                                         ("file_defect_rate", args.file_defect_rate))
                      if v is not None}
         cfg = GenConfig.model_validate({**cfg.model_dump(), **overrides})
         manifest = write_dataset(cfg, args.out)
