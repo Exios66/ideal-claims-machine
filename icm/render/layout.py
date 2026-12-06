@@ -95,6 +95,9 @@ class Doc:
     #: Who issued the document, when not the carrier (a police department, a provider, the
     #: claimant): it picks the letterhead identity. Never printed by itself.
     issuer: str = ""
+    #: The attachment's own entities (report number and officer, provider, case number and
+    #: court, speakers): sidecar truth, never scored (spec section 4, increment 5).
+    entities: dict = field(default_factory=dict)
 
     # Builder helpers, so templates read top to bottom like the page.
     def line(self, value: "str | Run | Runs" = "", role: str = "body") -> "Doc":

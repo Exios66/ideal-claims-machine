@@ -54,6 +54,8 @@ def police_report(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLa
     d.blank()
     d.kv("Reporting Officer", det["officer"])
     d.line("This report records the statements made to the officer. It is not a finding of fault.", role="note")
+    d.entities = {"report_number": attachment.reference, "department": det["police_department"],
+                  "officer": det["officer"]}
 
     values = _base_values(claim) | {
         "date_of_loss": claim.loss.date_of_loss.isoformat(),
@@ -68,8 +70,6 @@ def police_report(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLa
 
 def medical_bill(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLabel] | None:
     items = [i for i in claim.line_items if i.description in ref.MEDICAL_ITEMS]
-    if not items:
-        return None  # nothing billed by a provider: the bill stays listed by name only
     det = claim.details
     patient = claim.claimant
     workers_comp = claim.lob == "workers_comp"
@@ -89,9 +89,15 @@ def medical_bill(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLab
         d.kv("Employer", F("insured_party", claim.insured.name))
         d.kv("Claim Number", F("claim_number", claim.claim_number))
     d.blank()
-    total = _items_table(d, "Services:", items)
+    if items:
+        total = _items_table(d, "Services:", items)
+    else:  # nothing claimed for treatment: the visit went to the patient's own health plan
+        d.section("Services:", kind="table").blocks.append(kv("Injury evaluation visit", "Billed to health plan", indent="  "))
+        total = 0
     d.kv("Total Charges", money(total), hint="total")
     d.line("Please include the account number with any payment.", role="note")
+    d.entities = {"provider": det["medical_provider"], "account_number": det["provider_account"],
+                  "service_lines": [{"description": i.description, "amount": i.amount_cents / 100} for i in items]}
 
     values = _base_values(claim) | {
         "date_of_loss": claim.loss.date_of_loss.isoformat(),
@@ -126,6 +132,7 @@ def _estimate(claim: Claim, kind: str, issuer: str, title: str) -> tuple[Doc, Do
     total = _items_table(d, "Estimated Repairs:", claim.line_items)
     d.kv("Estimate Total", money(total), hint="total")
     d.line("Prices are valid for 30 days. Hidden damage found during repair is estimated separately.", role="note")
+    d.entities = {"issuer": issuer, "estimate_number": det["estimate_number"], "total": total / 100}
 
     values = _base_values(claim) | {
         "insured_party": claim.insured.name,
@@ -164,6 +171,7 @@ def receipts(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLabel] 
     total = _items_table(d, "Items Paid:", claim.line_items)
     d.kv("Total Paid", money(total), hint="total")
     d.line("Thank you for your payment.", role="note")
+    d.entities = {"vendor": det["vendor"], "receipt_number": det["invoice_number"], "total": total / 100}
 
     values = _base_values(claim) | {
         "subject_matter": f"Receipt for amounts paid by {customer.name}.",
@@ -174,7 +182,7 @@ def receipts(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLabel] 
     return d, label_document(d, claim, "receipts", values)
 
 
-#: Attachment kinds rendered as documents. Kinds not listed stay names in a list until phase 5.
+#: The phase 3 core set. ``icm.templates.library.ALL`` adds the rest of the library.
 TEMPLATES: dict[str, Callable[[Claim, Attachment], "tuple[Doc, DocumentLabel] | None"]] = {
     "police_report": police_report,
     "medical_bill": medical_bill,

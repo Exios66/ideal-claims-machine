@@ -20,10 +20,10 @@ and scan grades:
 |---|---|
 | Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
 | The mailroom's 17-field claim schema, checked against mailroom-dojo | Checkbox marks; a calibration against real scanned mail (phase 4 extras) |
-| Claim worlds for auto, property, liability, workers' comp, life and travel | The full attachment library and cross-document defects (phase 5) |
+| Claim worlds for auto, property, liability, workers' comp, life and travel | Cross-document conflicts, stray attachments and distractor mail (phase 5, next) |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
-| Claim files: claim form, attachments, adjuster's report, letters | |
+| Claim files: claim form, 20 attachment kinds, adjuster's report, letters | |
 | Every document as text, PDF and page images, labelled by construction | |
 | Coverage per axis, with required values that fail a run when empty | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
@@ -66,14 +66,20 @@ Each claim is a file of related documents sharing a `matter_id`, in the order th
 |---|---|---|
 | Cover letter from the claimant (half of claims) | `cover_letter` | `claim_filing` |
 | Notice of loss; employer's first report of injury (workers' comp); claimant's statement (life) | `claim_form` | `claim_filing` |
-| Police report, itemised medical bill, repair or contractor estimate, receipts, when the claim calls for them and they were received | the attachment kind | `other` |
+| Attachments the claim calls for, when received: police or fire report, business incident report, itemised medical bill, repair or contractor estimate, receipts, contents inventory, photo sheet, wage statement, travel itinerary, death certificate, beneficiary designation | the attachment kind | `other` |
+| Optional documents some claimants send: declarations page, recorded statement transcript, sworn proof of loss, attorney letter of representation, physician's report, summons and complaint, demand letter | the attachment kind | `other` |
 | Adjuster's report, on most claims that reached the amount review | `adjuster_report` | `loss_report` |
 | Reservation of rights, on claims held for investigation | `reservation_of_rights` | `coverage_determination` |
 | Determination letter | `determination_letter` | `coverage_determination` |
 
-Every document is labelled with only what it prints. An attachment never labels the policy
-number or an amount claimed (an estimate states costs, not a claim); only letters label a
-determination. Documents that speak for the claim value all seven core v4 fields.
+Every document is labelled with only what it prints. An attachment labels the policy number
+only when it is about the policy (declarations, beneficiary designation, contents inventory,
+proof of loss), and an amount claimed only when it claims one (demand letter, sworn proof of
+loss): an estimate states costs, not a claim. Only letters label a determination. Each
+attachment's own entities (report and case numbers, officers, providers, courts, speakers,
+articles and wages) are sidecar truth in `extended.jsonl` (`attachment_entities`), unscored.
+Optional documents are never required, so the rules never read them, and the claim form lists
+every document sent. Documents that speak for the claim value all seven core v4 fields.
 
 ### Claim packages
 
