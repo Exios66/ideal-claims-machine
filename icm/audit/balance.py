@@ -14,13 +14,18 @@ Evidence, per class and field, from the generated ground truth, as dojo's field 
   A field one value dominates (correspondence ``urgency``: 0.884) scores a constant guess well.
 
 A floor (``--floor``) is the least each class/subclass cell must hold in each set the dataset
-writes, baseline plus generated, for every class the dataset writes; a ceiling (``--max-dominant``) the most one label value may hold. Either one missed
-makes the command exit 1.
+writes, baseline plus generated, for every class the dataset writes: one number for every cell,
+or per class and set (``correspondence/dev=30``, ``other=3``; the most specific key wins, and a
+class no key names is not bound). A ceiling (``--max-dominant``) is the most one label value may
+hold: one share for every class, or per class (``correspondence=0.9``; ``other``'s
+``reclaim_class`` is ``none`` on every true other document by design). Either one missed makes the
+command exit 1.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -77,9 +82,69 @@ def evidence(dataset: Path) -> dict[str, dict[str, dict[str, Any]]]:
     return out
 
 
-def coverage(dataset: str | Path, baseline: str | Path | None = None, *, floor: int = 0,
-             max_dominant: float | None = None) -> dict[str, Any]:
+def floor_of(floor: int | dict[str, int], cls: str, set_name: str) -> int:
+    """The floor of one cell: ``floor`` itself, or its most specific key (``class/set``, ``class``,
+    ``*/set``, ``*``) when it is per class and set."""
+    if isinstance(floor, int):
+        return floor
+    for key in (f"{cls}/{set_name}", cls, f"*/{set_name}", "*"):
+        if key in floor:
+            return floor[key]
+    return 0
+
+
+def _check_floor(value: Any, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"a floor must be a whole number of documents, 0 or more; got {what}={value!r}")
+    return value
+
+
+def _check_ceiling(value: Any, what: str) -> float:
+    # A NaN ceiling would never be exceeded, so the check would pass silently: refuse it.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or not 0 <= value <= 1:
+        raise ValueError(f"a ceiling must be a share from 0 to 1; got {what}={value!r}")
+    return float(value)
+
+
+def check_limits(floor: Any = 0, max_dominant: Any = None) -> None:
+    """Refuse a floor that is not a whole number >= 0 and a ceiling that is not a share in [0, 1]."""
+    for key, value in (floor.items() if isinstance(floor, dict) else [("floor", floor)]):
+        _check_floor(value, key)
+    if max_dominant is not None:
+        for key, value in (max_dominant.items() if isinstance(max_dominant, dict)
+                           else [("max_dominant", max_dominant)]):
+            _check_ceiling(value, key)
+
+
+def parse_floors(specs: list[str], kind: type = int) -> Any:
+    """``["30"]`` → 30; ``["correspondence/dev=30", "other=3"]`` → per class and set. ``kind``
+    float reads ceilings the same way (``["0.9"]``, ``["correspondence=0.9"]``). A floor must be
+    a whole number >= 0, a ceiling a share in [0, 1]; anything else raises ``ValueError``."""
+    check = _check_floor if kind is int else _check_ceiling
+
+    def read(text: str, what: str) -> Any:
+        try:
+            value = kind(text)
+        except ValueError:
+            raise ValueError(f"expected a number for {what}; got {text!r}") from None
+        return check(value, what)
+
+    if len(specs) == 1 and "=" not in specs[0]:
+        return read(specs[0], "value")
+    out: dict[str, Any] = {}
+    for spec in specs:
+        key, sep, value = spec.partition("=")
+        if not sep or not key:
+            raise ValueError(f"expected N or CLASS[/SET]=N; got {spec!r}")
+        out[key] = read(value, key)
+    return out
+
+
+def coverage(dataset: str | Path, baseline: str | Path | None = None, *, floor: int | dict[str, int] = 0,
+             max_dominant: float | dict[str, float] | None = None) -> dict[str, Any]:
     """The report (see the module docstring), with ``failures`` listing every floor or ceiling missed."""
+    check_limits(floor, max_dominant)
     dataset = Path(dataset)
     ours = _cells(generated_assignments(dataset))
     base = _cells(_read(Path(baseline))) if baseline else Counter()
@@ -103,15 +168,20 @@ def coverage(dataset: str | Path, baseline: str | Path | None = None, *, floor: 
                           "total": b + g})
             # A floor binds the subclasses and sets this dataset writes, never the corpus alone.
             written = sub in bound.get(cls, ())
-            if floor and written and name in our_sets and b + g < floor:
-                failures.append(f"{cls}/{sub or '-'} in {name}: {b + g} < floor {floor}")
+            least = floor_of(floor, cls, name)
+            if least and written and name in our_sets and b + g < least:
+                failures.append(f"{cls}/{sub or '-'} in {name}: {b + g} < floor {least}")
     found = evidence(dataset)
     if max_dominant is not None:
         for cls, fields in found.items():
+            ceiling = (max_dominant if not isinstance(max_dominant, dict)
+                       else max_dominant.get(cls, max_dominant.get("*")))
+            if ceiling is None:
+                continue
             for field, stat in fields.items():
-                if stat.get("dominant", 0) > max_dominant:
+                if stat.get("dominant", 0) > ceiling:
                     failures.append(f"{cls}.{field}: {stat['dominant_value']!r} holds {stat['dominant']} "
-                                    f"of valued documents > {max_dominant}")
+                                    f"of valued documents > {ceiling}")
     return {
         "dataset": str(dataset),
         "baseline": str(baseline) if baseline else None,

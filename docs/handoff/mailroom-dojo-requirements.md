@@ -255,6 +255,40 @@ The asks:
 2. Treat a handwritten demand as correspondence (subclass `demand`), however informal: it is a
    must-not-be-other case for the `other` bin's last-resort rule (item 10).
 
+### 13. The balance set, and the DFE as a decision
+
+`configs/mailroom-balance.yaml` is the set written for the corpus's gaps, split `icm-v1` with
+sets weighted 3 : 4 : 4 (dev, calibration, held-out):
+
+- **Correspondence:** every one of the nine subclasses at least 30 / 40 / 40 documents (dev /
+  calibration / held-out), about a fifth of letters, demands, memos and notes by hand. `urgency`'s
+  most frequent value holds 0.50 of documents (corpus: 0.884) and `demand_amount` is valued on
+  0.23 (corpus: none).
+- **The other bin:** about 120 / 160 / 155 `other` documents, invoices the largest share; 40 to 60
+  must-not-be-other hard positives and 20 to 40 boundary pairs per set.
+- **Claim files** with file defects (conflicting, stray, duplicate attachments) for the DFE.
+
+`scripts/check.sh` generates it twice, compares, audits it and checks its floors and ceilings
+with `icm coverage --floor correspondence/dev=30 --floor correspondence/calibration=40 --floor
+correspondence/heldout=40 --floor other=1 --max-dominant correspondence=0.9`; floors and
+ceilings can be given per class and set. Against runbook-v2, `icm coverage --baseline` shows each
+cell's real and synthetic counts side by side.
+
+`icm gallery` shows any of these datasets with filters by class, subclass, set, typed or
+handwritten and forensic flag; a claim file's view shows its nested archive package.
+
+The asks:
+
+1. Import the balance set as a stratum beside runbook-v2 (items 3, 4 and 8): calibrate on its
+   `calibration` set, report its `heldout` set on its own, and never let it replace real
+   documents.
+2. Decide the DFE (items 9 and 10) as an ADR. A draft in dojo's format is in
+   [`adr-draft-digital-forensics-expert.md`](adr-draft-digital-forensics-expert.md).
+
+Not yet generated: an attachment interleaved with unrelated mail (`foreign_document`), and panning
+seeds (`other` kinds placed in the core-class streams for the DFE to catch). Both are specified
+and listed in the draft ADR.
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the

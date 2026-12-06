@@ -68,6 +68,12 @@ echo "== handwritten correspondence (lined paper, notecards, memo pads), born-di
 twice hand --config configs/handwritten.yaml
 twice hand-q3 --config configs/handwritten.yaml --correspondence 8 --image-grade Q3
 
+echo "== the balance set (correspondence 30/40/40 per subclass, the other bin, defective claim files): deterministic, conform, floors met"
+twice balance --config configs/mailroom-balance.yaml
+icm coverage "$out/balance-a" --floor correspondence/dev=30 --floor correspondence/calibration=40 \
+    --floor correspondence/heldout=40 --floor other=1 --max-dominant correspondence=0.9 >/dev/null
+icm export-hub "$out/balance-a" --out "$out/balance-hub" >/dev/null
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null
