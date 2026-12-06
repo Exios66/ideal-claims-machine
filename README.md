@@ -19,7 +19,7 @@ and scan grades:
 | Built | Not yet built |
 |---|---|
 | Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
-| The mailroom's 17-field claim schema, checked against mailroom-dojo | Fill noise: handwriting, checkbox marks, stamps, folds (phase 4) |
+| The mailroom's 17-field claim schema, checked against mailroom-dojo | Checkbox marks; a calibration against real scanned mail (phase 4 extras) |
 | Claim worlds for auto, property, liability, workers' comp, life and travel | The full attachment library and cross-document defects (phase 5) |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
@@ -30,6 +30,7 @@ and scan grades:
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 | Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
 | Content noise: claimant slips, reformatted, ambiguous and unknown values | |
+| Fill noise: handwritten entries, signatures, RECEIVED stamps; folds, staples, punch holes on scans | |
 
 ## Quick start
 
@@ -180,6 +181,22 @@ The sidecar keeps each change with the true value (`extended.jsonl`, `content_no
 core field (ambiguous or unknown) routes the document to review. A package states what most of
 its documents say; documents that disagree evenly make the field ambiguous.
 
+## Fill noise
+
+`fill_noise_rate` (needs the `pdf` rendition) is the chance that a document the claimant sent
+arrived on paper. Its PDF and page images are then drawn the way it was filled and received:
+
+- the claimant's entries in a writer's own hand (four vendored SIL OFL handwriting fonts, with
+  ink, size and drift out of the boxes); a cover letter is handwritten throughout;
+- a signature scrawled across the signature line;
+- the mailroom's RECEIVED stamp with its arrival date, at a slant, over whatever lies beneath.
+
+Marks are images and handwriting is the same characters, so the PDF still states exactly
+`doc_text` and the text labels do not change. What changes is what a reader of the page sees: on
+a scanned grade OCR reads the handwriting, or not, and a stamp may cover a value, and the labels
+follow what OCR read. Scan grades also fold, staple and punch the paper. The plan for each
+document is recorded in `renditions.jsonl` (`fill_noise`).
+
 ## Config
 
 ```yaml
@@ -194,6 +211,7 @@ renditions: [text]        # add pdf and png for rendered documents
 text_grade: T0            # T1-T4 degrade the text (text rendition only)
 image_grade: Q1           # Q2-Q5 scan the pages and OCR them (renditions text, pdf, png)
 content_noise_rate: 0.0   # chance a claimant-written field is reformatted, misstated, ambiguous or unknown
+fill_noise_rate: 0.0      # chance a submitted document arrived on paper (handwriting, signature, stamp; needs pdf)
 require_coverage: {}      # e.g. {intent: [loss_report], line: [life]}; the run fails if one is missing
 ```
 

@@ -1,7 +1,7 @@
 # Ideal Claims Machine — design and build plan
 
 **Status:** draft for review, revision 7 · 2026-12-06 · phases 0–3 built (health and the frozen-sandbox
-baseline run excepted, see section 13); phase 4 in progress (text grades T1–T4, scan grades Q2–Q5 and content noise built; fill noise to come)
+baseline run excepted, see section 13); phase 4 built (text grades T1–T4, scan grades Q2–Q5, content and fill noise; checkbox marks and calibration open)
 (stack 4: `docs/superpowers/plans/2026-12-06-stack-04-claim-files.md`)
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
@@ -626,7 +626,10 @@ For the image modality, **quality tiers** bundle layer 3 into named presets, and
 shipped with an image is produced by actually running OCR on it. **Built (phase 4,
 `icm/noise/image.py`):** `image_grade` Q2–Q5 with Pillow and NumPy degradation and Tesseract
 OCR; labels follow the OCR text by alignment with the clean text; an empty read routes to review
-as `empty_document`. Stamps, folds and staples are not built yet.
+as `empty_document`. Fill noise (layer 2, `icm/noise/fill.py`, `fill_noise_rate`) draws
+handwritten entries in four vendored OFL hands, a scrawled signature and a RECEIVED stamp on
+paper submissions, as images and fonts that leave the PDF's text exactly `doc_text`; scans add
+folds, staples and punch holes. Checkbox marks are not built (the forms have no check boxes yet).
 
 | Tier | Looks like |
 |---|---|

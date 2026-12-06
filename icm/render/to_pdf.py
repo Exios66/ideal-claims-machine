@@ -34,7 +34,9 @@ FONT_FACES = (
 )
 VENDORED_FONT_NAMES = frozenset(
     {"LiberationSans", "LiberationSans-Bold", "LiberationSans-Italic", "LiberationMono-Bold", "LiberationSerif", "LiberationSerif-Bold",
-     "LiberationSerif-Italic", "LiberationMono"}
+     "LiberationSerif-Italic", "LiberationMono",
+     # handwriting hands for fill noise (icm/noise/fill.py), SIL OFL 1.1
+     "Caveat-Regular", "Kalam-Regular", "PatrickHand-Regular", "IndieFlower"}
 )
 BAND_TEXT = "SYNTHETIC TEST DOCUMENT — ideal-claims-machine"
 PNG_DPI = 150
@@ -72,11 +74,14 @@ def shell_html() -> str:
         f'src:url(data:font/ttf;base64,{base64.b64encode((FONTS / file).read_bytes()).decode()}) format("truetype");}}'
         for family, file, weight, style in FONT_FACES
     )
+    from ..noise.fill import font_faces
+
+    faces += font_faces()  # the handwriting hands, used only by fill noise
     css = (ASSETS / "doc.css").read_text(encoding="utf-8")
     band = base64.b64encode(band_png()).decode()
     return (
         "<!DOCTYPE html><html><head><meta charset='utf-8'><title>icm</title>"
-        f"<style>{faces}{css}</style><style id='icm-skin'></style></head><body>"
+        f"<style>{faces}{css}</style><style id='icm-skin'></style><style id='icm-fill'></style></head><body>"
         f"<div id='icm-band'><img alt='' src='data:image/png;base64,{band}'></div>"
         "<div id='icm-root'></div></body></html>"
     )
@@ -161,14 +166,20 @@ class PdfRenderer:
         finally:
             self._pw.stop()
 
-    def render(self, doc: Doc, skin: Skin) -> bytes:
+    def render(self, doc: Doc, skin: Skin, fill: dict | None = None) -> bytes:
+        """``fill``: how the paper was filled and received (``icm.noise.fill.plan``), or None."""
+        from ..noise import fill as fill_noise
+
+        fill_css = fill_noise.css(fill) if fill else ""
+        overlay = fill_noise.overlay(fill) if fill else ""
         self._page.evaluate(
-            """([css, body, title]) => {
+            """([css, fillCss, body, title]) => {
                 document.getElementById('icm-skin').textContent = css;
+                document.getElementById('icm-fill').textContent = fillCss;
                 document.getElementById('icm-root').innerHTML = body;
                 document.title = title;
                 return document.fonts.ready.then(() => true);
             }""",
-            [skin_css(skin), render_body(doc, skin), doc.title or doc.doc_kind],
+            [skin_css(skin), fill_css, overlay + render_body(doc, skin), doc.title or doc.doc_kind],
         )
         return self._page.pdf(format="Letter", print_background=True, prefer_css_page_size=True)

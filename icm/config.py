@@ -46,6 +46,10 @@ class GenConfig(BaseModel):
     #: the cover letter or claim form is reformatted, misstated, made ambiguous or left unknown.
     #: Printed in the text and the PDF alike. 0 leaves every document as the claim states it.
     content_noise_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    #: Fill noise (spec section 9, layer 2): the chance that a document the claimant submitted
+    #: arrived on paper: handwritten entries, a signature, the mailroom's RECEIVED stamp. It changes
+    #: the PDF and page images, never the text, so it needs the pdf rendition.
+    fill_noise_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     #: Image grade of the page images (spec section 9): "Q1" born-digital; "Q2" office scan,
     #: "Q3" mailroom scan, "Q4" fax, "Q5" phone photo. Q2-Q5 ship degraded page images and make
     #: ``doc_text`` what OCR (the tesseract binary) reads from them; they need renditions
@@ -112,6 +116,8 @@ class GenConfig(BaseModel):
 
     @model_validator(mode="after")
     def _grade_and_renditions(self) -> "GenConfig":
+        if self.fill_noise_rate and "pdf" not in self.renditions:
+            raise ValueError("fill_noise_rate draws on the PDF and page images: add the pdf rendition")
         if self.image_grade != "Q1" and (self.renditions != ["text", "pdf", "png"] or self.text_grade != "T0"):
             raise ValueError(f"image_grade {self.image_grade} scans the page images and OCRs them: it needs "
                              "renditions [text, pdf, png] and text_grade T0")
