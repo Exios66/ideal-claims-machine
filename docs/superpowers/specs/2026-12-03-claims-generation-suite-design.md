@@ -216,7 +216,11 @@ Subrogation, Independent Medical Exam, Amount Consistency.
   `doc_text`; a `money` value appears as its printed amount. Label fields (`claim_type`,
   `coverage_determination`, `intent`) take canonical vocabulary values and need not be
   printed: `intent` in particular is a property of the document, never a string on it.
-  `icm audit` asserts these rules on the written dataset.
+  Labels keep their canonical form (ISO dates, decimal amounts). Where noise prints a value
+  another way (a date as `12/03/2026`, section 9), the field is `degraded`: its label stays
+  canonical and its spans hold the printed form, so the verbatim rule applies to `clear`
+  fields and a `degraded` field is checked through its spans instead. `icm audit` asserts
+  these rules on the written dataset.
 - *Empty-field contract:* an unstated scalar is `null`, an unstated list is `[]`, and
   correct emptiness earns full credit.
 - *Presence codes:* every labeled field carries one of `populated`,

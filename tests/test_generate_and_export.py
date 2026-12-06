@@ -356,3 +356,17 @@ def test_every_checklist_entry_has_its_printed_span(cfg, tmp_path):
     for ext in rows(tmp_path, "extended.jsonl"):
         label = ext["fields"]["claim_checklist"]
         assert label["as_printed"] == (label["value"] or []), ext["filename"]
+
+
+def test_audit_reports_a_letter_with_no_claim_link(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    truth = {r["filename"]: decode_gt_fields(r["gt_fields"]) for r in rows(tmp_path, "ground_truth.jsonl")}
+    letter = next(name for name, native in truth.items() if native["coverage_determination"])
+
+    def corrupt(lines):
+        for row in lines:
+            if row["filename"] == letter:
+                row["metadata"] = None
+
+    _edit_rows(tmp_path, "default.jsonl", corrupt)
+    assert any(f.startswith(letter) and "has no claim to check against" in f for f in audit(tmp_path))
