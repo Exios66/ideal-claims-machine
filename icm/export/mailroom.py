@@ -644,11 +644,14 @@ def _ocr_engine() -> dict[str, Any]:
 
 def _label_completeness(truth_lines: list[str]) -> dict[str, Any]:
     """How much of the set is labelled: by construction, every field of every document."""
+    from ..classes import spec_for
+
     rows = [json.loads(line) for line in truth_lines]
     codes: Counter[str] = Counter()
     for row in rows:
+        # Every field of the row's own class: a non-claim row is labelled against its class spec.
         presence = json.loads(row["gt_fields"]["gt_presence"])
-        codes.update(presence.get(f, "missing") for f in contract.FIELD_TYPES)
+        codes.update(presence.get(f, "missing") for f in spec_for(row["expected"]).field_types)
     decided = sum(n for code, n in codes.items() if code in contract.DECIDED_PRESENCE_CODES)
     total = sum(codes.values())
     return {
