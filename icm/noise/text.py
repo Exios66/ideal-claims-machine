@@ -300,15 +300,22 @@ def _mapped_status(clean: str, d: Degraded, s: int, e: int) -> tuple[str, tuple[
 
 
 def _relabel_field(name: str, label: FieldLabel, clean: str, d: Degraded) -> FieldLabel:
-    if not label.spans or label.presence != "populated":
+    if not label.spans:
         return label
     graded = []  # (canonical, status, new span)
-    for (s, e), printed in zip(label.spans, label.as_printed):
+    canonical = label.canonical or label.as_printed
+    for (s, e), canon in zip(label.spans, canonical):
         status, span = _span_status(clean, d, s, e)
-        graded.append((printed, status, span))
+        graded.append((canon, status, span))
     live = [(c, st, sp) for c, st, sp in graded if st != "unreadable"]
+    if label.presence != "populated":  # unscored already (ambiguous): its spans follow the text
+        return label.model_copy(update={"spans": [sp for _, _, sp in live],
+                                        "as_printed": [d.text[sp[0]:sp[1]] for _, _, sp in live],
+                                        "canonical": [c for c, _, _ in live] if label.canonical else []})
 
     def built(value: Any, status: str, keep: list) -> FieldLabel:
+        if label.status in ("misstated", "degraded") and status == "clear":
+            status = label.status  # what the claimant wrote is still what the page says
         return FieldLabel(value=value, presence="populated", status=status,
                           spans=[sp for _, _, sp in keep], as_printed=[d.text[sp[0]:sp[1]] for _, _, sp in keep],
                           canonical=[c for c, _, _ in keep])
