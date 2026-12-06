@@ -47,7 +47,15 @@ def audit(dataset_dir: str | Path) -> list[str]:
     if set(default) != {r["filename"] for r in truth}:
         findings.append("default.jsonl and ground_truth.jsonl do not hold the same documents")
 
-    by_matter = _audit_rows(truth, default, findings)
+    extended = {r["filename"]: r for r in _read(root / "extended.jsonl")} if (root / "extended.jsonl").exists() else {}
+    labels = {name: r["fields"] for name, r in extended.items()}
+    by_matter = _audit_rows(truth, default, findings, labels)
+    for name, record in extended.items():
+        text = default.get(name, {}).get("doc_text", "")
+        for field, label in record["fields"].items():
+            for (start, end), printed in zip(label["spans"], label["as_printed"]):
+                if text[start:end] != printed:
+                    findings.append(f"{name}: {field} span does not hold its printed value")
 
     ids = {r["document_id"] for r in truth}
     for matter, rows in by_matter.items():
@@ -80,9 +88,18 @@ def audit(dataset_dir: str | Path) -> list[str]:
     return findings
 
 
+#: Extractability statuses (spec section 9) under which a field is left unscored.
+UNSCORED_STATUSES = ("unreadable", "ambiguous")
+
+
 def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
-                findings: list[str]) -> dict[str, list[dict[str, Any]]]:
-    """Row checks shared by documents and bundles: identity, routing, schema, labels verbatim."""
+                findings: list[str], labels: dict[str, dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Row checks shared by documents and bundles: identity, routing, schema, labels verbatim.
+
+    ``labels`` are each row's field labels (the sidecar or composition record), whose
+    extractability status says which fields text noise left degraded or unreadable.
+    """
+    labels = labels or {}
     by_matter: dict[str, list[dict[str, Any]]] = {}
     for row in truth:
         name = row["filename"]
@@ -93,6 +110,8 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
             continue
         gt = row["gt_fields"]
         presence = json.loads(gt["gt_presence"])
+        status = {f: l.get("status", "clear") for f, l in labels.get(name, {}).items()}
+        unreadable = [f for f in contract.FIELD_TYPES if status.get(f) in UNSCORED_STATUSES]
 
         if row["document_id"] != mailroom.document_id(name):
             findings.append(where + "document_id does not follow the mailroom rule")
@@ -108,22 +127,33 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
         elif row["expected_subclass"] not in (*contract.KNOWN_SUBCLASSES, *contract.NEW_SUBCLASSES):
             findings.append(where + f"unknown subclass {row['expected_subclass']!r}")
         # insurance_claim/core@v4: a document that speaks for the claim states all seven core fields.
+        # Under text noise a core field may be unreadable instead; the document then goes to review.
         if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
-            missing = [f for f in contract.CORE_FIELDS if presence.get(f) != "populated"]
+            missing = [f for f in contract.CORE_FIELDS if presence.get(f) != "populated" and f not in unreadable]
             if missing:
                 findings.append(where + f"claim-level document lacks core v4 fields: {missing}")
+        lost_core = [f for f in contract.CORE_FIELDS if f in unreadable]
+        if lost_core and (row.get("review_expected"), row.get("expected_stage")) != ("true", "review"):
+            findings.append(where + f"core fields {lost_core} are unreadable but the document is not routed to review")
+        if row.get("review_expected") == "true" and not row.get("review_reason"):
+            findings.append(where + "routed to review without a review_reason")
 
         native = mailroom.decode_gt_fields(gt)
         try:
-            ClaimExtraction.model_validate(native)
+            ClaimExtraction.model_validate(native, context={"unscored": unreadable})
         except ValidationError as err:
             findings.append(where + f"labels break the extraction schema: {err.errors()[0]['msg']}")
 
         # Label completeness: every scored field carries a decided label and every routing
         # column is filled, so no generated document ever enters an annotation queue.
-        undecided = [f for f in contract.FIELD_TYPES if presence.get(f) not in contract.DECIDED_PRESENCE_CODES]
+        # The one exception: a field text noise made unreadable is left unscored on purpose.
+        undecided = [f for f in contract.FIELD_TYPES if presence.get(f) not in contract.DECIDED_PRESENCE_CODES
+                     and not (presence.get(f) == "pending_annotation" and f in unreadable)]
         if undecided:
             findings.append(where + f"fields without a decided label: {undecided}")
+        scored_unreadable = [f for f in unreadable if presence.get(f) != "pending_annotation"]
+        if scored_unreadable:
+            findings.append(where + f"unreadable fields are still scored: {scored_unreadable}")
         unrouted = [c for c in contract.ROUTING_COLUMNS if row.get(c) in (None, "")]
         if unrouted:
             findings.append(where + f"routing columns left empty: {unrouted}")
@@ -136,6 +166,9 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
             elif empty != (code != "populated"):
                 findings.append(where + f"{field} value and presence code {code!r} disagree")
             if empty:
+                continue
+            if status.get(field) == "degraded":
+                # Degraded: the page prints a damaged form; its spans are checked against what it prints.
                 continue
             if kind in VERBATIM_TYPES and str(value) not in text:
                 findings.append(where + f"{field} value {value!r} is not in the text verbatim")
@@ -221,10 +254,11 @@ def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dic
         findings.append("bundles_default.jsonl and bundles_ground_truth.jsonl do not hold the same bundles")
     if set(bundle_default) & set(default):
         findings.append("a bundle reuses a document's filename")
-    _audit_rows(bundle_truth, bundle_default, findings)
+    records = _read(root / "bundles.jsonl")
+    _audit_rows(bundle_truth, bundle_default, findings, {r["filename"]: r["fields"] for r in records})
 
     truth = {r["filename"]: r for r in bundle_truth}
-    for record in _read(root / "bundles.jsonl"):
+    for record in records:
         name = record["filename"]
         where = f"{name}: "
         row, text = truth.get(name), bundle_default.get(name, {}).get("doc_text", "")

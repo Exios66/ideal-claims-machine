@@ -20,6 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--n-claims", type=int, help="override the config's n_claims")
     gen.add_argument("--seed", type=int, help="override the config's seed")
     gen.add_argument("--renditions", help="override the config's renditions, e.g. text,pdf,png")
+    gen.add_argument("--text-grade", help="override the config's text_grade: T0 (clean) to T4 (heavy)")
     gal = sub.add_parser("gallery", help="build a browsable gallery of a rendered dataset")
     gal.add_argument("dataset", help="dataset directory generated with renditions text,pdf,png")
     gal.add_argument("--out", required=True, help="gallery directory")
@@ -36,7 +37,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.config) if args.config else GenConfig()
         renditions = args.renditions.split(",") if args.renditions else None
         overrides = {k: v for k, v in (("n_claims", args.n_claims), ("seed", args.seed),
-                                         ("renditions", renditions)) if v is not None}
+                                         ("renditions", renditions), ("text_grade", args.text_grade))
+                     if v is not None}
         cfg = GenConfig.model_validate({**cfg.model_dump(), **overrides})
         manifest = write_dataset(cfg, args.out)
         print(json.dumps({"out": args.out, "files": {k: v["rows"] for k, v in manifest["files"].items()},
