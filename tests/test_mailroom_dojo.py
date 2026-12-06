@@ -523,8 +523,11 @@ def test_correspondence_scores_perfectly_on_dojos_profile_and_schemas(profile, t
     schemas = pytest.importorskip("mailroom_labels.extraction_schema", reason="mailroom-labels not installed")
     lineages = schemas.load_lineages(SCHEMAS)
     data = tmp_path / "data"
-    write_dataset(GenConfig(n_claims=2, seed=37, correspondence_mail=CorrespondenceMailConfig(n_matters=90)), data)
+    write_dataset(GenConfig(n_claims=2, seed=37,
+                            correspondence_mail=CorrespondenceMailConfig(n_matters=90, handwritten_rate=0.5)), data)
     text = {r["filename"]: r["doc_text"] for r in map(json.loads, (data / "default.jsonl").read_text().splitlines())}
+    written = {r["filename"]: r.get("expectations", {}).get("handwritten", False)
+               for r in map(json.loads, (data / "extended.jsonl").read_text().splitlines())}
     seen = set()
     for row in map(json.loads, (data / "ground_truth.jsonl").read_text().splitlines()):
         if row["expected"] != CORRESPONDENCE.key:
@@ -539,8 +542,10 @@ def test_correspondence_scores_perfectly_on_dojos_profile_and_schemas(profile, t
         core = score_extraction(profile, CORRESPONDENCE.key, truth, truth, doc_text=text[row["filename"]],
                                 schema=lineages.effective_schema(CORRESPONDENCE.key, subclass), subclass=subclass)
         assert core.overall_score == 1.0, (where, core.field_scores)
-        seen.add(subclass)
-    assert seen == set(CORRESPONDENCE.subclasses)
+        seen.add((subclass, written[row["filename"]]))
+    assert {s for s, _ in seen} == set(CORRESPONDENCE.subclasses)
+    # handwritten letters, demands, memo replies and notecards score the same way
+    assert {s for s, hand in seen if hand} == {"letter", "demand", "memo", "other"}
 
 
 def test_correspondence_imports_into_dojo_with_its_split(tmp_path):

@@ -162,7 +162,7 @@ def write_mail_renditions(cfg: GenConfig, matter: MailMatter, rows: list[dict[st
         layout = doc.layout
         skin = pick_skin(cfg.seed, layout.issuer or matter.matter_id, f"{matter.stream}-{matter.index}",
                          layout.doc_kind, heldout=heldout)
-        records.append(render_document(cfg, out, renderer, layout, doc.label, row["ground_truth"], skin, None,
+        records.append(render_document(cfg, out, renderer, layout, doc.label, row["ground_truth"], skin, doc.fill,
                                        (matter.stream, matter.index, position)))
     return records
 

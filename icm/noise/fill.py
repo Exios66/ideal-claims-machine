@@ -21,7 +21,6 @@ from __future__ import annotations
 import base64
 import io
 import random
-from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -38,6 +37,11 @@ INKS = {"blue": "#1f3c8f", "black": "#202020", "blue-black": "#26304f"}
 STAMP_INKS = {"red": (176, 32, 38), "blue": (35, 62, 150), "violet": (96, 48, 140)}
 #: Roles whose entries the claimant writes, and roles a mailroom stamps on arrival.
 WRITTEN = ("cover_letter", "claim_form")
+#: Handwritten correspondence (``icm.mail.handwritten``) keeps one hand for held-out matters
+#: only, so a held-out page can be in a hand no dev or calibration page shows.
+HELDOUT_HAND = "ICM Hand Indie"
+#: What handwritten correspondence is written on.
+PAPERS = ("lined", "notecard", "memo_pad")
 
 
 def font_faces() -> str:
@@ -65,6 +69,42 @@ def plan(role: str, received: date, rng: random.Random) -> dict[str, Any]:
     return p
 
 
+def handwritten_plan(received: date, rng: random.Random, *, heldout: bool, paper: str) -> dict[str, Any]:
+    """A letter or note written by hand throughout, on ``paper``, signed, and stamped on arrival.
+    The held-out-only hand is drawn only for a held-out matter."""
+    assert paper in PAPERS, paper
+    hands = sorted(HANDS) if heldout else sorted(h for h in HANDS if h != HELDOUT_HAND)
+    hand = rng.choice(hands)
+    ink = rng.choice(list(INKS))
+    return {
+        "stamp": {"ink": rng.choice(list(STAMP_INKS)), "angle": round(rng.uniform(-9, 9), 1),
+                  "date": (received + timedelta(days=rng.randint(1, 4))).isoformat(),
+                  "top": round(rng.uniform(0.0, 1.2), 2), "right": round(rng.uniform(0.0, 0.8), 2),
+                  "seed": rng.getrandbits(32)},
+        "hand": {"font": hand, "ink": ink, "scale": round(HANDS[hand][1] * rng.uniform(0.95, 1.08), 3),
+                 "drift_x": round(rng.uniform(-2, 6), 1), "drift_y": round(rng.uniform(-2, 2), 1), "whole": True},
+        "signature": {"seed": rng.getrandbits(32), "ink": ink},
+        "paper": paper,
+    }
+
+
+#: Paper as a page background: an image under the text, never text itself.
+_PAPER_CSS = {
+    "lined": ("main.doc{background:linear-gradient(90deg,transparent 0.55in,#e8a0a0 0.55in,#e8a0a0 0.57in,"
+              "transparent 0.57in),repeating-linear-gradient(180deg,transparent 0,transparent 0.31in,"
+              "#a9c1e0 0.31in,#a9c1e0 0.325in);padding:0.325in 0 0 0.75in}"
+              # Writing sits on the rules: one ruled line per line of text or blank line.
+              "main.doc .ln,main.doc li{line-height:0.325in!important;margin:0!important;"
+              "padding:0!important}"
+              "main.doc .gap{height:0.325in!important;margin:0!important}"
+              "main.doc ul.bl,main.doc section.sec{margin:0!important;padding-top:0!important}"),
+    "notecard": ("main.doc{background:#fbf6e9;border:1px solid #d9cfb4;border-radius:6px;padding:0.5in;"
+                 "max-width:5.5in;margin:0.4in auto}"),
+    "memo_pad": ("main.doc{background:#fffbe0;border-top:0.35in solid #e9dc8c;padding:0.4in 0.5in;"
+                 "max-width:6in;margin:0.3in auto}"),
+}
+
+
 def css(p: dict[str, Any]) -> str:
     rules = ["#icm-root{position:relative}",
              ".icm-stamp{position:absolute;z-index:5;pointer-events:none}"]
@@ -86,6 +126,10 @@ def css(p: dict[str, Any]) -> str:
             # fake one and embed it as a Type3 font, which is not a vendored font.
             inner = ", ".join(f"{t} *" for t in targets.split(", "))
             rules.append(f"{inner}{{font-weight:normal!important;font-style:normal!important}}")
+    if p.get("paper"):
+        # No printed letterhead mark on a handwritten page. Its templates put no text in the
+        # header, so hiding it removes no word of doc_text.
+        rules.append("main.doc header.lh{display:none}" + _PAPER_CSS[p["paper"]])
     if "signature" in p:
         sig = base64.b64encode(signature_png(p["signature"])).decode()
         # An empty in-flow box with the scrawl as its background: an image, never text, and not

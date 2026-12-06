@@ -308,6 +308,25 @@ held-out matters. Every organization, firm and person is invented, and mail doma
 `.example` names. `configs/correspondence.yaml` is an example; `icm generate --correspondence N`
 overrides the count.
 
+### Handwritten correspondence
+
+A share of the letters, demands, memos and notes (`other`) in a thread is written by hand
+(`handwritten_rate`, default 0.2):
+
+| Subclass | Handwritten layout | Paper |
+|---|---|---|
+| `letter` | a personal letter | lined |
+| `demand` | a demand for payment from a person, not a billing office | lined |
+| `memo` | a reply scrawled on a memo pad | memo pad |
+| `other` | a thank-you or sympathy note | notecard |
+
+Each page is written throughout in one of four vendored OFL hands, in one ink, signed with a
+scrawl and stamped RECEIVED on arrival (`icm.noise.fill`). One hand is drawn only for held-out
+matters. Labels are by construction, as for typed mail. The hand is the page's look, never its
+words: the PDF states exactly `doc_text`. At a scanned grade OCR reads the hand, the labels follow
+what it read, and a page OCR cannot read goes to review. `extended.jsonl` records `handwritten`,
+`hand` and `paper` under `expectations`. `configs/handwritten.yaml` renders an example.
+
 ## Experiment sets
 
 A `splits` block assigns every matter (a claim file, every document and package in it) to one
