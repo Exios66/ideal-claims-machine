@@ -14,6 +14,9 @@ dev = ["pytest>=8", "hypothesis>=6"]
 # PDF and page-image renditions. Pinned: PDF and PNG bytes depend on these exact builds
 # (Playwright pins the Chromium build; run `playwright install chromium` after installing).
 render = ["playwright==1.63.0", "pypdf==7.2.0", "pypdfium2==5.15.2", "pillow==13.0.0"]
+# `icm export-hub`: parquet shards in the layout mailroom-dojo's Hub importer reads. Pinned so the
+# shard bytes, and so the sha256 block of manifest.txt, are reproducible.
+hub = ["pyarrow==26.0.1"]
 
 [project.scripts]
 icm = "icm.cli:main"

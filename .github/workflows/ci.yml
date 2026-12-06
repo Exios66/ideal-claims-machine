@@ -13,22 +13,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[dev]"
-      # The mailroom scorer at the commit this contract was read from, for the
-      # perfect-answer test. Only its scoring dependencies are installed.
-      - name: Fetch pinned llm-dojo-scoring
+      - run: pip install -e ".[dev,hub]"
+      # mailroom-dojo, the source of truth for the schema and the scoring, at the commit the
+      # contract was read from (contract.MAILROOM_DOJO_COMMIT), for tests/test_mailroom_dojo.py.
+      # If the repository is private, add a read-only token as the MAILROOM_DOJO_READ_TOKEN secret.
+      - name: Check out pinned mailroom-dojo
+        uses: actions/checkout@v4
+        with:
+          repository: Exios66/mailroom-dojo
+          ref: 159500eee3b6af0547606885411e9a5dd8a71678
+          path: .dojo
+          token: ${{ secrets.MAILROOM_DOJO_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Install mailroom-dojo packages
         run: |
-          git clone https://github.com/Exios66/llm-dojo-scoring "$RUNNER_TEMP/dojo"
-          git -C "$RUNNER_TEMP/dojo" checkout 7d69bbda9d1f2bfee1e3d78b5bca0a97dcb8df1e
-          pip install structlog python-dateutil jellyfish
-          echo "ICM_DOJO_SCORING_SRC=$RUNNER_TEMP/dojo" >> "$GITHUB_ENV"
+          python - <<'PY'
+          import re, pathlib
+          pin = re.search(r'MAILROOM_DOJO_COMMIT = "([0-9a-f]{40})"', pathlib.Path("icm/schema/contract.py").read_text())[1]
+          assert pin == "159500eee3b6af0547606885411e9a5dd8a71678", "update the checkout ref to the contract's pin"
+          PY
+          pip install -e .dojo/packages/common -e .dojo/packages/dojo -e .dojo/packages/record -e .dojo/packages/labels
+          echo "ICM_MAILROOM_DOJO_SRC=$GITHUB_WORKSPACE/.dojo" >> "$GITHUB_ENV"
       - run: pytest -rs
-      - name: Smoke dataset is deterministic and conforms
+      - name: Smoke dataset is deterministic, conforms and exports to the Hub layout
         run: |
           icm generate --config configs/smoke.yaml --out out/a
           icm generate --config configs/smoke.yaml --out out/b
           diff -r out/a out/b
           icm audit out/a
+          icm export-hub out/a --out out/hub-a
+          icm export-hub out/b --out out/hub-b
+          diff -r out/hub-a out/hub-b
 
   render:
     # PDF and page-image renditions: one Python version, Chromium pinned by the render extra.

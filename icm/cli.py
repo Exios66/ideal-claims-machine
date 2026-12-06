@@ -1,4 +1,4 @@
-"""Command line: ``icm generate`` and ``icm audit``."""
+"""Command line: ``icm generate``, ``icm audit``, ``icm gallery`` and ``icm export-hub``."""
 
 from __future__ import annotations
 
@@ -24,6 +24,9 @@ def main(argv: list[str] | None = None) -> int:
     gal.add_argument("dataset", help="dataset directory generated with renditions text,pdf,png")
     gal.add_argument("--out", required=True, help="gallery directory")
     gal.add_argument("--pdfs", action="store_true", help="copy the PDFs and write contact_sheet.pdf")
+    hub = sub.add_parser("export-hub", help="write a dataset in the Hub layout mailroom-dojo imports")
+    hub.add_argument("dataset", help="dataset directory that passes icm audit")
+    hub.add_argument("--out", required=True, help="Hub layout directory (manifest.txt + parquet/)")
     aud = sub.add_parser("audit", help="check a generated dataset against the mailroom contract")
     aud.add_argument("dataset", help="dataset directory")
     args = parser.parse_args(argv)
@@ -43,6 +46,12 @@ def main(argv: list[str] | None = None) -> int:
         from .gallery.build import build_gallery
 
         print(json.dumps(build_gallery(args.dataset, args.out, include_pdfs=args.pdfs), indent=2))
+        return 0
+
+    if args.command == "export-hub":
+        from .export.hub import export_hub
+
+        print(json.dumps(export_hub(args.dataset, args.out), indent=2))
         return 0
 
     findings = audit(args.dataset)

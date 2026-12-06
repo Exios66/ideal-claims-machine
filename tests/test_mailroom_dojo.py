@@ -1,0 +1,174 @@
+"""The contract, checked against mailroom-dojo, the source of truth for schemas and scoring.
+
+Needs a checkout of ``Exios66/mailroom-dojo`` at the commit ``contract.MAILROOM_DOJO_COMMIT`` names,
+with its ``packages/common`` and ``packages/dojo`` installed (and ``packages/record`` and
+``packages/labels`` plus ``pyarrow`` for the Hub import test). Point ``ICM_MAILROOM_DOJO_SRC`` at
+the checkout's root. Each test is skipped when what it needs is not available.
+
+What is checked:
+
+- the pinned contract equals dojo's scoring profile: field types, label vocabularies, subclass
+  tokens, the CMS source tables, and the ``insurance_claim/core@v4`` field list;
+- the ground truth fed back as the prediction scores 1.0 on every field under dojo's own
+  scorer and profile, with every value found in the text by its audit;
+- the same, scored through the core v4 extraction schema dojo selects for each subclass;
+- ``icm export-hub`` output is imported by dojo's Hub importer with no row refused, every label
+  kept as written and every text verified.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from icm.config import GenConfig
+from icm.export.mailroom import write_dataset
+from icm.generate import generate
+from icm.schema import contract
+
+DEFAULT = "/home/user/exios66/mailroom-dojo"
+ROOT = Path(os.environ.get("ICM_MAILROOM_DOJO_SRC", DEFAULT))
+CLIENT = ROOT / "config" / "clients" / "mailroom-dataset"
+SCHEMAS = CLIENT / "extraction-schema"
+
+pytestmark = pytest.mark.skipif(not (CLIENT / "scoring.yaml").is_file(),
+                                reason="mailroom-dojo checkout not available (set ICM_MAILROOM_DOJO_SRC)")
+
+
+@pytest.fixture(scope="module")
+def profile():
+    dojo_profile = pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
+    return dojo_profile.load_scoring_profile(CLIENT / "scoring.yaml")
+
+
+@pytest.fixture(scope="module")
+def claim_class(profile):
+    return profile.require_class(contract.DOC_TYPE)
+
+
+def _yaml(path: Path):
+    import yaml
+
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+# --- the contract equals dojo's profile ------------------------------------------------------
+
+
+def test_field_types_match_the_profile(profile):
+    assert profile.field_types(contract.DOC_TYPE) == contract.FIELD_TYPES
+
+
+@pytest.mark.parametrize("field, ours", [
+    ("claim_type", contract.CLAIM_TYPES),
+    ("coverage_determination", contract.DETERMINATIONS),
+    ("intent", contract.INTENTS),
+])
+def test_label_vocabularies_match_the_profile(profile, field, ours):
+    assert profile.label_vocabulary(contract.DOC_TYPE, field).tokens == ours
+
+
+def test_subclass_tokens_match_the_profile(claim_class):
+    assert claim_class.subclasses.tokens == contract.KNOWN_SUBCLASSES
+    assert not set(contract.NEW_SUBCLASSES) & set(contract.KNOWN_SUBCLASSES), "registered upstream: move it"
+
+
+def test_cms_source_tables_are_the_variant_markers(claim_class):
+    (variant,) = [v for v in claim_class.variants if v.name == "cms_desynpuf"]
+    assert tuple(variant.marker.values) == contract.CMS_SOURCE_TABLES
+    assert not set(contract.SUBCLASS_BY_LINE.values()) & set(contract.CMS_SOURCE_TABLES)
+
+
+def test_core_fields_are_core_v4():
+    core = _yaml(SCHEMAS / contract.DOC_TYPE / "core.v4.yaml")
+    assert core["id"] == "insurance_claim/core@v4" and core["selection_status"] == "selected"
+    assert tuple(f["name"] for f in core["fields"]) == contract.CORE_FIELDS
+    assert all(f["status"] == "confirmed" for f in core["fields"])
+    assert {f["name"]: f["type"] for f in core["fields"]} == {f: contract.FIELD_TYPES[f] for f in contract.CORE_FIELDS}
+
+
+# --- perfect answers under dojo's scorer -----------------------------------------------------
+
+
+def _documents(n_claims: int = 150, seed: int = 5):
+    for gen in generate(GenConfig(n_claims=n_claims, seed=seed)):
+        subclass = contract.subclass_for(gen.claim.lob)
+        for doc in gen.documents:
+            yield gen, subclass, doc, {name: label.value for name, label in doc.fields.items()}
+
+
+def test_ground_truth_scores_perfectly_under_dojo(profile):
+    from mailroom_dojo.field_scoring import score_extraction
+
+    scored, subclasses = set(), set()
+    for gen, subclass, doc, truth in _documents():
+        result = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=doc.doc_text, subclass=subclass)
+        where = (doc.doc_kind, gen.claim.claim_id, subclass)
+        assert result.overall_score == 1.0, (where, result.field_scores)
+        assert result.audit_support["verified_precision"] == 1.0, (where, result.audit_support)
+        assert not result.needs_judge_review, where
+        scored |= set(result.field_scores)
+        subclasses.add(subclass)
+    assert set(contract.CORE_FIELDS) | {"coverage_determination", "denial_reasons", "adjuster"} <= scored
+    assert {"auto", "property", "liability"} <= subclasses
+
+
+def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):
+    from mailroom_dojo.field_scoring import score_extraction
+
+    schemas = pytest.importorskip("mailroom_labels.extraction_schema", reason="mailroom-labels not installed")
+    lineages = schemas.load_lineages(SCHEMAS)
+    for gen, subclass, doc, truth in _documents(n_claims=60):
+        # dojo selects a subclass's own lineage when it has one, else the class core
+        schema = lineages.effective_schema(contract.DOC_TYPE, subclass)
+        result = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=doc.doc_text,
+                                  schema=schema, subclass=subclass)
+        assert set(result.field_scores) == set(contract.CORE_FIELDS), (subclass, result.field_scores)
+        assert result.overall_score == 1.0, (doc.doc_kind, gen.claim.claim_id, result.field_scores)
+
+
+# --- dojo's Hub importer reads our export ----------------------------------------------------
+
+
+def test_hub_export_imports_cleanly_into_dojo(tmp_path):
+    pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
+    hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
+    from mailroom_labels.profile import load_profile
+    from mailroom_labels.snapshot import load_snapshot
+
+    from icm.export.hub import export_hub
+
+    data, layout = tmp_path / "data", tmp_path / "hub-layout"
+    write_dataset(GenConfig(n_claims=60, seed=11), data)
+    export_hub(data, layout)
+
+    listed = hub.parse_dataset_manifest((layout / "manifest.txt").read_text(encoding="utf-8"))
+    assert set(listed) == set(hub.DEFAULT_SHARDS)
+    pins = {"0" * 40: {p.relative_to(layout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in layout.rglob("*") if p.is_file()}}
+    profile_path = CLIENT / "profile.yaml"
+    manifest = hub.build_hub(
+        tmp_path / "snapshot", dataset_dir=layout, default_dir=layout, profile=load_profile(profile_path),
+        profile_sha256=hashlib.sha256(profile_path.read_bytes()).hexdigest(),
+        repository=contract.SOURCE_CORPUS, revision="0" * 40, pins=pins,
+    )
+    source = manifest.source
+    assert source["unparseable_gt_fields"] == []
+    assert source["text_check"]["verified"] == source["rows"] and not source["text_unverified_documents"]
+    assert source["presence_mapped"] == {}, "a pending_annotation label reached dojo"
+
+    truth = {r["document_id"]: r for r in map(json.loads, (data / "ground_truth.jsonl").read_text().splitlines())}
+    imported = {r.data["document_id"]: r.data for r in load_snapshot(tmp_path / "snapshot").rows()}
+    assert imported.keys() == truth.keys()
+    for doc_id, row in imported.items():
+        want = truth[doc_id]
+        assert (row["doc_class"], row["subclass"], row["split"]) == (
+            contract.DOC_TYPE, want["expected_subclass"], want["split"])
+        presence = json.loads(want["gt_fields"]["gt_presence"])
+        for field in contract.FIELD_TYPES:
+            assert row["fields"][field]["presence"] == presence[field], (doc_id, field)
+            assert row["fields"][field]["presence"] != "unlabeled", (doc_id, field)
