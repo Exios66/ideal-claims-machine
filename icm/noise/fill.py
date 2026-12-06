@@ -104,6 +104,16 @@ def overlay(p: dict[str, Any]) -> str:
             f'src="data:image/png;base64,{png}">')
 
 
+#: A date stamp's month, fixed: ``%b`` follows the process locale, which would change the stamp's
+#: text and the PDF bytes of the same plan from one machine to another.
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+
+
+def stamp_date(d: date) -> str:
+    """A received stamp's date line (``MAR 05 2024``), the same under every locale."""
+    return f"{_MONTHS[d.month - 1]} {d.day:02d} {d.year}"
+
+
 def stamp_png(s: dict[str, Any]) -> bytes:
     """A mailroom date stamp: a ruled box, RECEIVED, the date, with uneven ink."""
     import numpy as np
@@ -117,8 +127,7 @@ def stamp_png(s: dict[str, Any]) -> bytes:
     small = ImageFont.truetype(str(FONTS / "LiberationSans-Bold.ttf"), 52)
     draw.rounded_rectangle([8, 8, w - 8, h - 8], radius=22, outline=255, width=10)
     draw.text((w / 2, 82), "RECEIVED", font=bold, fill=255, anchor="mm")
-    d = date.fromisoformat(s["date"])
-    draw.text((w / 2, 178), f"{d:%b} {d.day:02d} {d.year}".upper(), font=small, fill=255, anchor="mm")
+    draw.text((w / 2, 178), stamp_date(date.fromisoformat(s["date"])), font=small, fill=255, anchor="mm")
     a = np.asarray(img, dtype=np.float32) / 255.0
     a *= rng.uniform(0.55, 1.0, a.shape) * (rng.random(a.shape) > 0.08)  # ink does not take evenly
     color = STAMP_INKS[s["ink"]]
