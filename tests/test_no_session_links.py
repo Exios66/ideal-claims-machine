@@ -361,3 +361,31 @@ def test_guard_files_do_not_match_their_own_pattern() -> None:
     for path in (HOOK, SCRIPT, COMMIT_MSG, Path(__file__), ROOT / "CLAUDE.md", ROOT / "AGENTS.md"):
         if path.exists():
             assert not hook.has_session_link(path.read_text()), path.name
+
+
+# --- SessionStart --------------------------------------------------------------------
+
+
+def _session_start_command() -> str:
+    settings = json.loads((Path(__file__).resolve().parents[1] / ".claude" / "settings.json").read_text())
+    return settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+
+
+def test_session_start_turns_on_the_commit_msg_hook(tmp_path: Path) -> None:
+    """The SessionStart command points core.hooksPath at .githooks in the project."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(tmp_path))
+    proc = subprocess.run(["bash", "-c", _session_start_command()], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0
+    got = subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "core.hooksPath"], capture_output=True, text=True
+    ).stdout.strip()
+    assert got == ".githooks"
+
+
+def test_session_start_warns_when_it_cannot_turn_on_the_hook(tmp_path: Path) -> None:
+    """Regression (PR #18 review): a failed setup must say the guard is off, not pass silently."""
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(tmp_path / "missing"))
+    proc = subprocess.run(["bash", "-c", _session_start_command()], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0
+    assert "guard is OFF" in proc.stdout

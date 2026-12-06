@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "git -C \"$CLAUDE_PROJECT_DIR\" config core.hooksPath .githooks || true"
+            "command": "git -C \"$CLAUDE_PROJECT_DIR\" config core.hooksPath .githooks || echo \"WARNING: could not set core.hooksPath, so the commit-msg session-link guard is OFF. Run: git config core.hooksPath .githooks\""
           }
         ]
       }
