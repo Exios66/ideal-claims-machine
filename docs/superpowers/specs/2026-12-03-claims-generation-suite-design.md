@@ -805,8 +805,10 @@ suite must not be able to produce something usable as a real submission.
   and court documents **[owner's decision, 2026-12-05; supersedes a text marking]**. It is
   deliberately not part of `doc_text`: the clean text is the pipeline input the labels are
   scored against, and a marking printed into it would be a token no real claim carries. The
-  text rows say they are synthetic through `source_corpus`, `annotation_method: synthetic`
-  and the manifest.
+  ground-truth rows record `source_corpus`, `annotation_method: synthetic` and
+  `matter_construction: synthetic_constructed`. A `default.jsonl` row records
+  `metadata.source_dataset` as that same corpus key, and the manifest records the generator
+  version and the config. Those fields are the synthetic provenance.
 - No real claim data is ever used as a generation source. Real samples, if provided, are
   used only for aggregate calibration statistics and are never committed.
 
