@@ -148,3 +148,15 @@ def test_new_lines_use_dojo_vocabularies():
         assert line.claim_type in contract.CLAIM_TYPES
         assert contract.subclass_for(line.key) not in contract.CMS_SOURCE_TABLES
         assert set(line.base_documents) <= set(ref.ATTACHMENT_LABELS)
+
+
+def test_adjuster_report_says_when_no_proof_was_received(claims):
+    from icm.templates.reports import adjuster_report
+
+    gen = next(g for g in claims if any(d.group_role == "adjuster_report" for d in g.documents))
+    claim = gen.claim.model_copy(update={"attachments": [a.model_copy(update={"received": False})
+                                                          for a in gen.claim.attachments]})
+    _, label = adjuster_report(claim, gen.decision)
+    checklist = label.fields["claim_checklist"].value
+    assert "Proof Of Loss: none received" in checklist
+    assert not any(c.startswith("Proof Of Loss: received") for c in checklist)
