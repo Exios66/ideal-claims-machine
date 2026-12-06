@@ -13,7 +13,7 @@ from typing import Callable
 
 from ..schema.world import Claim, Defect, LineItem
 from ..world import reference as ref
-from ..world.sampler import assign_report_number, build_attachments, build_items
+from ..world.sampler import assign_report_number, build_attachments, build_items, optional_kinds
 
 Injector = Callable[[Claim, random.Random], tuple[list[str], str]]
 
@@ -67,7 +67,10 @@ def excluded_peril(claim: Claim, rng: random.Random):
     claim.loss.description = rng.choice(peril.descriptions)
     claim.line_items = build_items(rng, peril, cov.limit_cents, cov.deductible_cents)
     # The documents a loss needs follow its peril: rebuild them, and the authority report number.
-    claim.attachments = build_attachments(rng, line, peril)
+    # Optional documents the claimant sent stay, as long as they still belong to the new peril.
+    keep = {kind for kind, _ in optional_kinds(claim.lob, peril.key)}
+    optional = [a for a in claim.attachments if not a.required and a.kind in keep]
+    claim.attachments = build_attachments(rng, line, peril) + optional
     claim.loss.authority_report_number = assign_report_number(rng, claim.attachments, claim.loss.date_of_loss)
     touched = ["loss.peril", "loss.description", "line_items", "attachments", "loss.authority_report_number"]
     return touched, f"Cause of loss changed to an excluded peril ({peril.key})."

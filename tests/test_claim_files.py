@@ -14,14 +14,14 @@ from icm.export.mailroom import write_dataset
 from icm.generate import generate
 from icm.packet.plan import reached_amount_review
 from icm.schema import contract
-from icm.templates import attachments
+from icm.templates import library
 from icm.world import reference as ref
 
 from .conftest import LOBS
 
 ROOT = Path(__file__).resolve().parents[1]
 ALL = GenConfig(n_claims=400, seed=21, defect_rate=0.7, lob_weights={lob: 1.0 for lob in LOBS})
-ATTACHMENT_ROLES = set(attachments.TEMPLATES)
+ATTACHMENT_ROLES = set(library.ALL)
 
 
 @pytest.fixture(scope="module")
@@ -76,8 +76,12 @@ def test_only_letters_determine_and_attachments_claim_no_amount(claims):
         for doc in gen.documents:
             fields = doc.fields
             if doc.group_role in ATTACHMENT_ROLES:
-                assert fields["claimed_amount"].presence == "schema_documented_absence", doc.doc_kind
-                assert fields["policy_number"].presence == "schema_documented_absence", doc.doc_kind
+                # Only a demand or a sworn proof of loss claims an amount; only a document about the
+                # policy itself (declarations, beneficiary designation, inventory, proof) cites it.
+                states_amount = doc.group_role in library.STATES_AMOUNT
+                states_policy = doc.group_role in library.STATES_POLICY
+                assert (fields["claimed_amount"].presence == "populated") == states_amount, doc.doc_kind
+                assert (fields["policy_number"].presence == "populated") == states_policy, doc.doc_kind
                 assert fields["intent"].value == "other"
             if doc.group_role not in ("determination_letter", "reservation_of_rights"):
                 assert fields["coverage_determination"].value is None, doc.doc_kind
