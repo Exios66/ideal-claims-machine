@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from ..audit.coverage import Coverage
 from ..config import GenConfig
 from ..generate import GeneratedClaim, generate
 from ..schema import contract
@@ -215,19 +216,25 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
         keys.append("renditions")
     lines: dict[str, list[str]] = {k: [] for k in keys}
     coverage: Counter[str] = Counter()
+    axes = Coverage()
     splits: Counter[str] = Counter()
     with (PdfRenderer() if "pdf" in cfg.renditions else nullcontext()) as renderer:
-        _generate_into(cfg, out, renderer, lines, coverage, splits)
-    return _finish(cfg, out, lines, coverage, splits)
+        _generate_into(cfg, out, renderer, lines, coverage, axes, splits)
+    manifest = _finish(cfg, out, lines, coverage, axes, splits)
+    if manifest["coverage"]["missing"]:
+        raise SystemExit(f"coverage: required values no document reached: {manifest['coverage']['missing']} "
+                         "(raise n_claims or the weights of the lines and defects that produce them)")
+    return manifest
 
 
 def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[str]],
-                   coverage: Counter[str], splits: Counter[str]) -> None:
+                   coverage: Counter[str], axes: Coverage, splits: Counter[str]) -> None:
     for gen in generate(cfg):
         lines["claims"].append(_dump({"claim": gen.claim.model_dump(mode="json"),
                                       "decision": gen.decision.model_dump(mode="json")}))
         if gen.defect:
             lines["defects"].append(_dump(gen.defect.model_dump(mode="json")))
+        axes.add_claim(gen.claim.lob, gen.decision.determination, gen.defect.kind if gen.defect else "clean")
         rows = rows_for(cfg, gen)
         if renderer is not None:
             lines["renditions"].extend(_dump(r) for r in write_renditions(cfg, gen, rows, renderer, out))
@@ -236,12 +243,14 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
                 lines[key].append(_dump(row[key]))
             gt = row["ground_truth"]
             splits[gt["split"]] += 1
+            axes.add_document(gt["gt_fields"]["claim_type"], gt["expected_subclass"], gt["gt_fields"]["intent"],
+                              gt["group_role"], row["extended"]["doc_kind"])
             coverage["|".join((gen.claim.lob, gen.decision.determination, gt["gt_fields"]["intent"],
                                gen.defect.kind if gen.defect else "clean"))] += 1
 
 
 def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Counter[str],
-            splits: Counter[str]) -> dict[str, Any]:
+            axes: Coverage, splits: Counter[str]) -> dict[str, Any]:
     files = {}
     for key, rows in lines.items():
         path = out / f"{key}.jsonl"
@@ -255,8 +264,11 @@ def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Co
         "config": cfg.model_dump(mode="json"),
         "files": files,
         "splits": dict(sorted(splits.items())),
-        "coverage": {"axes": ["claim_type", "coverage_determination", "intent", "defect"],
-                     "cells": dict(sorted(coverage.items()))},
+        "coverage": {"axes": ["line", "coverage_determination", "intent", "defect"],
+                     "cells": dict(sorted(coverage.items())),
+                     **axes.report(),
+                     "required": cfg.require_coverage,
+                     "missing": axes.missing(cfg.require_coverage)},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest

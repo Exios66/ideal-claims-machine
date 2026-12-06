@@ -30,6 +30,11 @@ class GenConfig(BaseModel):
     #: Renditions written for every document: "text" always; "pdf" adds the rendered PDF
     #: (needs the ``render`` extra); "png" adds page images of the PDF (needs "pdf").
     renditions: list[str] = ["text"]
+    #: Values that must appear on a coverage axis (spec section 7), e.g.
+    #: ``{intent: [loss_report], coverage_determination: [denied, partial]}``. The run fails if
+    #: one is missing. Axes: line, claim_type, subclass, coverage_determination, intent,
+    #: group_role, doc_kind, defect.
+    require_coverage: dict[str, list[str]] = {}
 
     @field_validator("lob_weights")
     @classmethod
@@ -53,6 +58,14 @@ class GenConfig(BaseModel):
             raise ValueError("defect_weights selects no defect kind (every weight is zero); leave it empty for all kinds")
         if sum(v.values()) == math.inf:
             raise ValueError(f"defect_weights must have a finite total; got {v}")
+        return v
+
+    @field_validator("require_coverage")
+    @classmethod
+    def _coverage(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
+        from .audit.coverage import check_required
+
+        check_required(v)
         return v
 
     @field_validator("renditions")

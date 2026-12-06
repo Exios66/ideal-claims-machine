@@ -66,7 +66,7 @@ def test_dataset_conforms_to_the_mailroom_contract(cfg, tmp_path):
         assert set(presence) == set(contract.FIELD_TYPES)
     assert seen["determination"] == set(contract.DETERMINATIONS)
     assert seen["intent"] == {"claim_filing", "coverage_determination", "loss_report", "other"}
-    assert seen["claim_type"] == {"auto", "property", "liability"}
+    assert seen["claim_type"] == {"auto", "property", "liability", "workers_comp", "life", "other"}
 
 
 def test_spans_point_at_the_printed_value(cfg, tmp_path):
