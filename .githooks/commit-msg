@@ -1,0 +1,7 @@
+#!/bin/sh
+# commit-msg hook: refuse a commit message that carries a session link, a bare session id
+# or a session trailer (CLAUDE.md, hard rule). Enabled by `git config core.hooksPath
+# .githooks` (the SessionStart hook in .claude/settings.json runs it). The pattern lives in
+# scripts/check_no_session_links.sh, so the hook and the full check never drift apart.
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+exec bash "$here/../scripts/check_no_session_links.sh" --message-file "$1"
