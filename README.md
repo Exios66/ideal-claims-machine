@@ -20,10 +20,11 @@ and scan grades:
 |---|---|
 | Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
 | The mailroom's 17-field claim schema, checked against mailroom-dojo | Checkbox marks; a calibration against real scanned mail (phase 4 extras) |
-| Claim worlds for auto, property, liability, workers' comp, life and travel | Cross-document conflicts, stray attachments and distractor mail (phase 5, next) |
+| Claim worlds for auto, property, liability, workers' comp, life and travel | Streams with unrelated mail interleaved (phase 5, next) |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
 | Claim files: claim form, 20 attachment kinds, adjuster's report, letters | |
+| Claim-file defects: conflicting, stray and duplicate attachments | |
 | Every document as text, PDF and page images, labelled by construction | |
 | Coverage per axis, with required values that fail a run when empty | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
@@ -187,6 +188,22 @@ The sidecar keeps each change with the true value (`extended.jsonl`, `content_no
 core field (ambiguous or unknown) routes the document to review. A package states what most of
 its documents say; documents that disagree evenly make the field ambiguous.
 
+## Claim-file defects
+
+`file_defect_rate` is the chance that a claim file arrives with one defect of the file itself.
+The claim, its rules and its decision never change.
+
+| Kind | What happens | Labels and routing |
+|---|---|---|
+| `conflict` | one attachment states a date of loss, the insured's name or an amount that disagrees with the rest of the file | labelled as its page states it (`misstated`); review, cause `boss_conflict` |
+| `stray` | an attachment from another claim is in the envelope | labelled with what it states; review, `boss_conflict`; never a vote in the package's labels |
+| `duplicate` | an attachment arrives twice | the copy is labelled like the original; the sidecar names the original |
+
+A package holding a conflicting or stray document goes to review as `boss_conflict` too; where
+two documents of a package disagree with no majority, the field is ambiguous (unscored). Each
+defect is registered in `file_defects.jsonl` and on the documents it touched
+(`extended.jsonl`, `file_defect`).
+
 ## Fill noise
 
 `fill_noise_rate` (needs the `pdf` rendition) is the chance that a document the claimant sent
@@ -217,6 +234,7 @@ renditions: [text]        # add pdf and png for rendered documents
 text_grade: T0            # T1-T4 degrade the text (text rendition only)
 image_grade: Q1           # Q2-Q5 scan the pages and OCR them (renditions text, pdf, png)
 content_noise_rate: 0.0   # chance a claimant-written field is reformatted, misstated, ambiguous or unknown
+file_defect_rate: 0.0     # chance a claim file has a conflicting, stray or duplicate attachment
 fill_noise_rate: 0.0      # chance a submitted document arrived on paper (handwriting, signature, stamp; needs pdf)
 require_coverage: {}      # e.g. {intent: [loss_report], line: [life]}; the run fails if one is missing
 ```
