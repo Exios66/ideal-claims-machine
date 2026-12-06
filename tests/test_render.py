@@ -80,6 +80,21 @@ def test_audit_catches_a_pdf_that_says_something_else(rendered, tmp_path):
     assert len(findings) == 2
 
 
+def test_audit_catches_words_in_another_order(rendered, tmp_path):
+    """The same words in a different order are a different document."""
+    import shutil
+
+    copy = tmp_path / "copy"
+    shutil.copytree(rendered, copy)
+    path = copy / "default.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    lines = rows[0]["doc_text"].split("\n")
+    rows[0]["doc_text"] = "\n".join(lines[1:] + lines[:1])
+    path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows))
+    findings = [f for f in audit(copy) if "does not state exactly the words" in f]
+    assert findings == [f"{rows[0]['filename']}: pdf text does not state exactly the words of doc_text in order (first difference at word 0)"]
+
+
 def test_pdf_metadata_is_pinned_and_states_provenance(rendered):
     from pypdf import PdfReader
 
