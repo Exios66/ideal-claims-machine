@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..export import mailroom
+from ..noise.text import EMPTY_CAUSE
 from ..rules.rederive import rederive
 from ..schema import contract
 from ..schema.extraction import ClaimExtraction
@@ -67,14 +68,18 @@ def audit(dataset_dir: str | Path) -> list[str]:
             if set(row["related_document_ids"]) != siblings or not siblings <= ids:
                 findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
 
+    # A scanned grade's PDF states the clean text; its doc_text is what OCR read from the scan.
+    clean = {name: r["doc_text"] for name, r in default.items()}
+    if (root / "renditions.jsonl").exists():
+        clean |= {r["filename"]: r["clean_text"] for r in _read(root / "renditions.jsonl") if "clean_text" in r}
     if (root / "bundles.jsonl").exists():
-        findings += audit_bundles(root, default, {r["document_id"]: r for r in truth})
+        findings += audit_bundles(root, default, {r["document_id"]: r for r in truth}, clean)
     elif manifest.get("config", {}).get("bundles"):
         findings.append("bundles.jsonl is missing although the config asks for claim packages")
 
     wants_pdf = "pdf" in manifest.get("config", {}).get("renditions", [])
     if (root / "renditions.jsonl").exists():
-        findings += audit_renditions(root, default)
+        findings += audit_renditions(root, default, clean)
     elif wants_pdf or (root / "pdf").exists() or (root / "pages").exists():
         # Rendered files that nothing indexes cannot be checked against their text or hashes.
         findings.append("renditions.jsonl is missing: the rendered PDFs and page images cannot be audited")
@@ -105,7 +110,7 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
         name = row["filename"]
         where = f"{name}: "
         text = default.get(name, {}).get("doc_text", "")
-        if not text:
+        if not text and row.get("review_reason") != EMPTY_CAUSE:
             findings.append(where + "no document text")
             continue
         gt = row["gt_fields"]
@@ -194,7 +199,7 @@ def mailroom_money(amount: float) -> str:
     return f"${amount:,.2f}"
 
 
-def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str]:
+def audit_renditions(root: Path, default: dict[str, dict[str, Any]], clean: dict[str, str] | None = None) -> list[str]:
     """PDF and page-image checks: files match their hashes, the PDF states exactly the words of
     ``doc_text`` in the same order, uses only the vendored fonts, carries the marking band and
     provenance."""
@@ -215,7 +220,9 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
         for page in record["pages"]:
             if hashlib.sha256((root / page["path"]).read_bytes()).hexdigest() != page["sha256"]:
                 findings.append(where + f"{page['path']} sha256 differs from renditions.jsonl")
-        text = default.get(record["filename"], {}).get("doc_text", "")
+        text = (clean or {}).get(record["filename"]) or default.get(record["filename"], {}).get("doc_text", "")
+        if "clean_text" in record and not record["pages"]:
+            findings.append(where + "a scanned grade without its page images")
         # Compared as a sequence, not a bag of words: a PDF whose sentences or fields are
         # rearranged says something else, even though every word is still there.
         printed, expected = " ".join(pdf_text(data)).split(), text.split()
@@ -239,7 +246,8 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
     return findings
 
 
-def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dict[str, dict[str, Any]]) -> list[str]:
+def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dict[str, dict[str, Any]],
+                  clean: dict[str, str] | None = None) -> list[str]:
     """Claim packages: rows that pass the same checks as documents, text that is exactly their
     documents' text in order, the same matter and split, and a PDF that is their PDFs."""
     from ..export.bundles import SEPARATOR
@@ -292,6 +300,7 @@ def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dic
                 findings.append(where + "bundle pdf sha256 differs from bundles.jsonl")
             from ..render.to_pdf import pdf_text
 
-            if " ".join(pdf_text(data)).split() != text.split():
+            stated = SEPARATOR.join((clean or {}).get(p["filename"], t) for p, t in zip(parts, texts))
+            if " ".join(pdf_text(data)).split() != stated.split():
                 findings.append(where + "bundle pdf does not state exactly the words of its text in order")
     return findings

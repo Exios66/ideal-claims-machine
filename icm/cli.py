@@ -21,6 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--seed", type=int, help="override the config's seed")
     gen.add_argument("--renditions", help="override the config's renditions, e.g. text,pdf,png")
     gen.add_argument("--text-grade", help="override the config's text_grade: T0 (clean) to T4 (heavy)")
+    gen.add_argument("--image-grade", help="override the config's image_grade: Q1 (born-digital) to Q5 (phone photo)")
     gal = sub.add_parser("gallery", help="build a browsable gallery of a rendered dataset")
     gal.add_argument("dataset", help="dataset directory generated with renditions text,pdf,png")
     gal.add_argument("--out", required=True, help="gallery directory")
@@ -37,7 +38,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.config) if args.config else GenConfig()
         renditions = args.renditions.split(",") if args.renditions else None
         overrides = {k: v for k, v in (("n_claims", args.n_claims), ("seed", args.seed),
-                                         ("renditions", renditions), ("text_grade", args.text_grade))
+                                         ("renditions", renditions), ("text_grade", args.text_grade),
+                                         ("image_grade", args.image_grade))
                      if v is not None}
         cfg = GenConfig.model_validate({**cfg.model_dump(), **overrides})
         manifest = write_dataset(cfg, args.out)

@@ -1,7 +1,7 @@
 # Ideal Claims Machine — design and build plan
 
 **Status:** draft for review, revision 7 · 2026-12-06 · phases 0–3 built (health and the frozen-sandbox
-baseline run excepted, see section 13); phase 4 in progress (text grades T1–T4 built)
+baseline run excepted, see section 13); phase 4 in progress (text grades T1–T4 and scan grades Q2–Q5 built; content and fill noise to come)
 (stack 4: `docs/superpowers/plans/2026-12-06-stack-04-claim-files.md`)
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
@@ -621,7 +621,10 @@ not, and for sending to review what cannot be trusted — and never penalised fo
 read what no reader could.
 
 For the image modality, **quality tiers** bundle layer 3 into named presets, and the text
-shipped with an image is produced by actually running OCR on it:
+shipped with an image is produced by actually running OCR on it. **Built (phase 4,
+`icm/noise/image.py`):** `image_grade` Q2–Q5 with Pillow and NumPy degradation and Tesseract
+OCR; labels follow the OCR text by alignment with the clean text; an empty read routes to review
+as `empty_document`. Stamps, folds and staples are not built yet.
 
 | Tier | Looks like |
 |---|---|

@@ -76,7 +76,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev,render]"
       - run: python -m playwright install --with-deps chromium
-      - run: pytest -rs tests/test_render.py
+      - run: sudo apt-get install -y tesseract-ocr
+      - run: pytest -rs tests/test_render.py tests/test_scan_noise.py
       - name: Sample set renders deterministically and passes the audit
         run: |
           icm generate --config configs/samples.yaml --out out/a
@@ -84,3 +85,11 @@ jobs:
           diff -r out/a out/b
           icm audit out/a
           icm gallery out/a --out out/gallery --pdfs
+      - name: Scanned grades are deterministic and pass the audit
+        run: |
+          for grade in Q3 Q5; do
+            icm generate --config configs/smoke.yaml --n-claims 4 --renditions text,pdf,png --image-grade $grade --out out/$grade-a
+            icm generate --config configs/smoke.yaml --n-claims 4 --renditions text,pdf,png --image-grade $grade --out out/$grade-b
+            diff -r out/$grade-a out/$grade-b
+            icm audit out/$grade-a
+          done
