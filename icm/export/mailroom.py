@@ -347,7 +347,16 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
         gt = row["ground_truth"]
         stem = gt["filename"].removesuffix(".txt")
         skin = pick_skin(cfg.seed, doc.issuer or gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
-        pdf = normalize_pdf(renderer.render(doc, skin), title=doc.title or doc.doc_kind,
+        fill = None
+        if cfg.fill_noise_rate:
+            from ..export.bundles import SUBMISSION_ROLES
+            from ..noise import fill as fill_noise
+            from ..rng import substream
+
+            draw = substream(cfg.seed, "fill-noise", gen.claim.index, position)
+            if label.group_role in SUBMISSION_ROLES and draw.random() < cfg.fill_noise_rate:
+                fill = fill_noise.plan(label.group_role, gen.claim.date_filed, draw)
+        pdf = normalize_pdf(renderer.render(doc, skin, fill), title=doc.title or doc.doc_kind,
                             document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
                             config_hash=config_hash(cfg))
         pdf_path = Path("pdf") / f"{stem}.pdf"
@@ -359,6 +368,8 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
             "skin": {k: getattr(skin, k) for k in skin.__dataclass_fields__},
             "pdf": {"path": pdf_path.as_posix(), "sha256": _sha(pdf)}, "pages": [],
         }
+        if fill is not None:
+            record["fill_noise"] = fill
         if "png" in cfg.renditions and grade == "Q1":
             for number, png in enumerate(pdf_pages_png(pdf, dpi=PNG_DPI), start=1):
                 path = Path("pages") / stem / grade / f"page-{number:03d}.png"
