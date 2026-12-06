@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synthetic claim files</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a specimen catalogue: exact, quiet, every item numbered and labelled.
+   IDEA: a scientific plate drawer: each claim file is a plate of pages with its labels as the caption.
+   PICTURE: the rendered pages themselves, large, with their ground-truth labels beside them.
+   COLOUR and TYPE: white, ink #10131a, carmine for denials, prussian for approvals; Literata throughout.
+   LAYOUT: figures and filters first, then a grid of claim files; a viewer opens a file's pages and labels. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e7e9ee);--mute:light-dark(#5b606b,#a2a8b3);
+--rule:light-dark(#dfe1e6,#2a2f38);--panel:light-dark(#f6f7f9,#161a21);--car:light-dark(#c1121f,#ff5a63);--pru:light-dark(#0b4f8a,#6fb0ee);--ochre:light-dark(#9a6a00,#e0b04a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Literata,Georgia,serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;font-weight:600;margin:0 0 10px;text-wrap:balance}
+.lede{color:var(--mute);margin:0;max-width:70ch}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:18px;margin-top:28px}
+.fig1{border-top:2px solid var(--ink);padding-top:8px}
+.fig1 b{display:block;font-size:30px;font-weight:600;line-height:1.1}
+.fig1 span{color:var(--mute);font-size:14px}
+.stack{display:flex;height:12px;border-radius:2px;overflow:hidden;margin:10px 0 6px;background:var(--rule)}
+.stack i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:26px 0 8px;padding-top:18px;border-top:1px solid var(--rule)}
+label.f{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:4px}
+select,input{font:16px Literata,Georgia,serif;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:4px;padding:8px 10px;min-height:44px}
+select:focus,input:focus,button:focus-visible,.card:focus-visible{outline:2px solid var(--pru);outline-offset:2px}
+.count{margin-left:auto;color:var(--mute);font-size:14px;padding-bottom:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:22px;margin-top:14px}
+.card{border:1px solid var(--rule);border-radius:6px;background:var(--panel);padding:12px;cursor:pointer;text-align:left;font:inherit;color:inherit}
+.card:hover{border-color:var(--mute)}
+.thumbs{display:flex;gap:8px;overflow:hidden}
+.thumbs img{width:calc(50% - 4px);aspect-ratio:8.5/11;object-fit:cover;object-position:top;border:1px solid var(--rule);background:#fff}
+.card h3{font-size:17px;font-weight:600;margin:10px 0 2px;overflow-wrap:anywhere}
+.card p{margin:0;font-size:14px;color:var(--mute)}
+.badge{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;border:1px solid currentColor;margin-top:6px}
+.approved{color:var(--pru)}.denied{color:var(--car)}.partial{color:var(--ochre)}.pending{color:var(--mute)}
+.empty{padding:40px 0;color:var(--mute)}
+dialog{width:min(1240px,96vw);max-height:94vh;padding:0;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgb(10 12 16/.55)}
+.vhead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--rule);position:sticky;top:0;background:var(--bg);z-index:1}
+.vhead h2{font-size:19px;margin:0 auto 0 0;font-weight:600}
+button{font:15px Literata,Georgia,serif;min-height:44px;padding:0 14px;border:1px solid var(--rule);border-radius:4px;background:var(--panel);color:var(--ink);cursor:pointer}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px 0}
+.tabs button[aria-pressed=true]{border-color:var(--ink);font-weight:600}
+.vbody{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;padding:16px}
+.pages img{width:100%;display:block;border:1px solid var(--rule);margin-bottom:12px;background:#fff}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:6px 6px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.v{overflow-wrap:anywhere}
+.pres{font-size:12px;color:var(--mute);white-space:nowrap}
+.pres.populated{color:var(--pru)}
+.meta{display:grid;grid-template-columns:8.5em 1fr;gap:2px 10px;font-size:14px;margin:0 0 14px}
+.meta dt{color:var(--mute)}.meta dd{margin:0;overflow-wrap:anywhere}
+.note{font-size:13px;color:var(--mute);margin:10px 0 0}
+@media(max-width:760px){.vbody{grid-template-columns:1fr}.count{margin-left:0;width:100%}}
+@media(max-width:600px){table{font-size:13px}.meta{grid-template-columns:7em 1fr}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1 id="title">Synthetic claim files</h1>
+  <p class="lede" id="lede">Loading the generated documents…</p>
+  <div class="figs" id="figs"></div>
+  <div class="filters" role="group" aria-label="Filters">
+    <label class="f">Line<select id="fLine"></select></label>
+    <label class="f">Determination<select id="fDet"></select></label>
+    <label class="f">Document<select id="fKind"></select></label>
+    <label class="f">Intent<select id="fIntent"></select></label>
+    <label class="f">Search<input id="fQ" type="search" placeholder="Claim number, name, peril"></label>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="grid" id="grid"></div>
+  <p class="note">Every person, company, policy and identifier is invented. Each page carries a margin band marking it a synthetic test document.</p>
+</div></header>
+<dialog id="viewer" aria-labelledby="vTitle">
+  <div class="vhead"><h2 id="vTitle"></h2><button id="prev" type="button">Previous file</button><button id="next" type="button">Next file</button><button id="close" type="button">Close</button></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="vbody"><div class="pages" id="pages"></div><div id="labels"></div></div>
+</dialog>
+<script src="data.js"></script>
+<script>
+{
+const D = window.ICM_DATA || {summary:{}, docs:[]};
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const human = s => String(s || "").replace(/_/g, " ");
+const S = D.summary, docs = D.docs;
+const files = [...new Map(docs.map(d => [d.matter, null])).keys()].map(m => docs.filter(d => d.matter === m));
+const fieldOf = (d, n) => (d.fields.find(f => f.name === n) || {}).value;
+const L = S.labels || {};
+
+document.getElementById("title").textContent =
+  `${S.claim_files} claim files, ${S.documents} documents, ${L.needs_annotation === 0 ? "no field left to label" : (L.needs_annotation ?? "?") + " fields left to label"}`;
+document.getElementById("lede").textContent =
+  `Dataset ${S.dataset} · generator ${S.generator} · seed ${S.seed}. Labels are assigned by the generator as each value is printed, so every document arrives labelled for routing and for all ${docs[0] ? docs[0].fields.length : 17} extraction fields.`;
+
+const DET = ["approved","partial","denied","pending"];
+const detColor = {approved:"var(--pru)",partial:"var(--ochre)",denied:"var(--car)",pending:"var(--mute)"};
+const total = Object.values(S.by_determination || {}).reduce((a, b) => a + b, 0) || 1;
+const bar = DET.map(k => `<i style="width:${100 * (S.by_determination[k] || 0) / total}%;background:${detColor[k]}"></i>`).join("");
+const legend = DET.map(k => `<span><i style="background:${detColor[k]}"></i>${k} ${S.by_determination[k] || 0}</span>`).join("");
+const lines = Object.entries(S.by_line || {}).map(([k, v]) => `${esc(human(k))} ${v}`).join(" · ");
+document.getElementById("figs").innerHTML = `
+  <div class="fig1"><b>${esc(L.decided ?? "")}<span> / ${esc(L.field_labels ?? "")}</span></b><span>field labels decided by construction</span></div>
+  <div class="fig1"><b>${esc(S.claim_files)}</b><span>claim files: ${lines}</span></div>
+  <div class="fig1"><b>${esc(S.documents)}</b><span>documents, each a PDF, page images and text</span></div>
+  <div class="fig1" style="grid-column:span 2"><span>Determination per claim file</span><div class="stack">${bar}</div><div class="legend">${legend}</div></div>`;
+
+const opts = (id, key, label) => {
+  const vals = [...new Set(docs.map(d => d[key]))].sort();
+  document.getElementById(id).innerHTML = `<option value="">All ${label}</option>` + vals.map(v => `<option value="${esc(v)}">${esc(human(v))}</option>`).join("");
+};
+opts("fLine", "line", "lines"); opts("fDet", "determination", "outcomes"); opts("fKind", "doc_kind", "documents"); opts("fIntent", "intent", "intents");
+
+let shown = [];
+function render() {
+  const v = id => document.getElementById(id).value;
+  const q = v("fQ").trim().toLowerCase();
+  shown = files.filter(f => f.some(d =>
+    (!v("fLine") || d.line === v("fLine")) && (!v("fDet") || d.determination === v("fDet")) &&
+    (!v("fKind") || d.doc_kind === v("fKind")) && (!v("fIntent") || d.intent === v("fIntent")) &&
+    (!q || JSON.stringify([d.fields.map(f => f.value), d.peril, d.carrier]).toLowerCase().includes(q))));
+  document.getElementById("count").textContent = `${shown.length} of ${files.length} claim files`;
+  document.getElementById("grid").innerHTML = shown.length ? shown.map((f, i) => {
+    const d = f[0];
+    const thumbs = f.slice(0, 2).map(x => `<img loading="lazy" alt="First page of ${esc(human(x.doc_kind))}" src="${esc(x.images[0].thumb)}">`).join("");
+    return `<button class="card" type="button" data-i="${i}"><div class="thumbs">${thumbs}</div>
+      <h3>${esc(fieldOf(d, "claim_number"))}</h3><p>${esc(human(d.line))} · ${esc(human(d.peril))} · ${f.length} documents</p>
+      <p>${esc(d.carrier)}</p><span class="badge ${esc(d.determination)}">${esc(d.determination)}${d.defect ? " · " + esc(human(d.defect)) : ""}</span></button>`;
+  }).join("") : `<p class="empty">No claim file matches these filters.</p>`;
+}
+["fLine","fDet","fKind","fIntent"].forEach(id => document.getElementById(id).addEventListener("change", render));
+document.getElementById("fQ").addEventListener("input", render);
+document.getElementById("grid").addEventListener("click", e => { const c = e.target.closest(".card"); if (c) open(+c.dataset.i, 0); });
+
+const dlg = document.getElementById("viewer");
+let cur = 0, curDoc = 0;
+function open(i, j) {
+  cur = (i + shown.length) % shown.length; curDoc = j;
+  const f = shown[cur], d = f[curDoc];
+  document.getElementById("vTitle").textContent = `${fieldOf(f[0], "claim_number")} · ${human(d.doc_kind)}`;
+  document.getElementById("tabs").innerHTML = f.map((x, k) =>
+    `<button type="button" aria-pressed="${k === curDoc}" data-k="${k}">${k + 1}. ${esc(human(x.doc_kind))}</button>`).join("");
+  document.getElementById("pages").innerHTML = d.images.map((im, n) =>
+    `<img alt="Page ${n + 1} of ${esc(human(d.doc_kind))}" src="${esc(im.full)}">`).join("") +
+    (d.pdf ? `<p><a href="${esc(d.pdf)}">Open the PDF</a></p>` : "");
+  const meta = [["Class", d.class], ["Subclass", d.subclass], ["Intent", d.intent], ["Group role", d.group_role],
+    ["Position", `${d.position} of ${d.size} in ${d.matter}`], ["Specialist", d.specialist], ["Stage", d.stage],
+    ["Review", d.review], ["Split", d.split], ["Outcome", `${d.determination}${d.reasons.length ? " (" + d.reasons.join(", ") + ")" : ""}`],
+    ["Defect", d.defect || "none"], ["Document id", d.id]];
+  const show = v => Array.isArray(v) ? (v.length ? v.map(x => `<div>• ${esc(x)}</div>`).join("") : "[ ]") : (v === null || v === "" ? "null" : esc(v));
+  document.getElementById("labels").innerHTML =
+    `<dl class="meta">${meta.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+     <table><thead><tr><th>Field</th><th>Label</th><th>Presence</th></tr></thead><tbody>${
+      d.fields.map(f2 => `<tr><td>${esc(f2.name)}</td><td class="v">${show(f2.value)}</td><td class="pres ${esc(f2.presence)}">${esc(human(f2.presence))}</td></tr>`).join("")
+     }</tbody></table>`;
+  if (!dlg.open) dlg.showModal();
+}
+document.getElementById("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) open(cur, +b.dataset.k); });
+document.getElementById("prev").addEventListener("click", () => open(cur - 1, 0));
+document.getElementById("next").addEventListener("click", () => open(cur + 1, 0));
+document.getElementById("close").addEventListener("click", () => dlg.close());
+dlg.addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") { e.preventDefault(); open(cur + 1, 0); }
+  if (e.key === "ArrowLeft") { e.preventDefault(); open(cur - 1, 0); }
+});
+render();
+}
+</script>
+</body>
+</html>

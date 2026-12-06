@@ -20,6 +20,10 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--n-claims", type=int, help="override the config's n_claims")
     gen.add_argument("--seed", type=int, help="override the config's seed")
     gen.add_argument("--renditions", help="override the config's renditions, e.g. text,pdf,png")
+    gal = sub.add_parser("gallery", help="build a browsable gallery of a rendered dataset")
+    gal.add_argument("dataset", help="dataset directory generated with renditions text,pdf,png")
+    gal.add_argument("--out", required=True, help="gallery directory")
+    gal.add_argument("--pdfs", action="store_true", help="copy the PDFs and write contact_sheet.pdf")
     aud = sub.add_parser("audit", help="check a generated dataset against the mailroom contract")
     aud.add_argument("dataset", help="dataset directory")
     args = parser.parse_args(argv)
@@ -33,6 +37,12 @@ def main(argv: list[str] | None = None) -> int:
         manifest = write_dataset(cfg, args.out)
         print(json.dumps({"out": args.out, "files": {k: v["rows"] for k, v in manifest["files"].items()},
                           "splits": manifest["splits"]}, indent=2))
+        return 0
+
+    if args.command == "gallery":
+        from .gallery.build import build_gallery
+
+        print(json.dumps(build_gallery(args.dataset, args.out, include_pdfs=args.pdfs), indent=2))
         return 0
 
     findings = audit(args.dataset)
