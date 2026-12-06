@@ -95,6 +95,8 @@ def test_a_boundary_pair_is_one_invoice_and_its_demand(mail_rows):
         assert inv["gt_fields"]["reference_number"] in demand["gt_fields"]["subject_matter"]
         assert demand["gt_fields"]["intent"] == "payment_demand"
         assert inv["split"] == demand["split"]
+        # the letter says the invoice is past its due date
+        assert demand["gt_fields"]["communication_date"] > inv["gt_fields"]["due_date"]
 
 
 def test_triage_rows_follow_the_last_resort_rule(dataset, mail_rows):
@@ -171,3 +173,17 @@ def test_the_primer_covers_every_kind_from_dev_only(dataset, tmp_path):
     primer = (tmp_path / "other-bin-primer.md").read_text()
     assert "final option" in primer
     assert not any(v.replace("_", " ") in primer.lower() for vs in HELDOUT_ONLY.values() for v in vs)
+
+
+def test_a_past_due_notice_is_over_30_days_past_due():
+    import random
+    from datetime import date, timedelta
+
+    from icm.mail.other import Ctx, invoice
+
+    received = date(2026, 11, 1)
+    for seed in range(40):
+        _, values = invoice(Ctx(random.Random(seed), received, "past_due_invoice"))
+        assert date.fromisoformat(values["due_date"]) + timedelta(days=30) < received
+        _, values = invoice(Ctx(random.Random(seed), received, "vendor_invoice"))
+        assert date.fromisoformat(values["due_date"]) > received

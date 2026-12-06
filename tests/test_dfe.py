@@ -178,3 +178,34 @@ def test_under_heavy_noise_only_legible_facts_are_expected(tmp_path):
     for row in rows:
         listed = {f["name"] for f in row["key_facts"] if f["source"] == "attachment"}
         assert not listed & set(row["facts_not_legible"])
+
+
+def test_a_dropped_flag_a_short_span_list_and_a_wrong_parent_are_found(dataset, tmp_path):
+    copy = tmp_path / "copy"
+    shutil.copytree(dataset, copy)
+    path = copy / "dfe.jsonl"
+    lines = _read(path)
+    flagged = next(r for r in lines if r["flags"])
+    flagged["flags"] = []
+    with_facts = next(r for r in lines if r["key_facts"])
+    with_facts["key_facts"][0]["as_printed"] = []
+    path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in lines))
+    packages = _read(copy / "packages.jsonl")
+    package = next(p for p in packages if p["parent"] and p["attachments"])
+    package["parent"], package["attachments"][0] = package["attachments"][0], package["parent"]
+    (copy / "packages.jsonl").write_text("".join(json.dumps(p, sort_keys=True) + "\n" for p in packages))
+    found = audit(copy)
+    assert any("file defect calls for flag" in f for f in found)
+    assert any("not verbatim" in f and with_facts["filename"] in f for f in found)
+    assert any("has no claim form as its parent" in f for f in found)
+
+
+def test_a_list_fact_shown_in_part_names_its_lost_items():
+    from icm.export.dfe import own_facts
+
+    kind = next(k for k, facts in spec.FACTS.items() if any(f.type == "entity_list" for f in facts))
+    fact = next(f for f in spec.FACTS[kind] if f.type == "entity_list")
+    found, lost = own_facts(kind, {fact.name: ["Ada Quill", "Bo Tern"]}, "Witness: Ada Quill. Witness: B0 Tem.")
+    (listed,) = [f for f in found if f["name"] == fact.name]
+    assert listed["value"] == ["Ada Quill"]
+    assert lost == [f"{fact.name}[1]"]

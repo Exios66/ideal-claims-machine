@@ -470,18 +470,25 @@ def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[s
             if fact["importance"] not in dfe_spec.IMPORTANCE or (
                     fact["supports"] is not None and fact["supports"] not in contract.FIELD_TYPES):
                 findings.append(where + f"fact {fact['name']}: importance or supports outside its vocabulary")
-            if not fact["spans"] or any(text[s:e] != p for (s, e), p in zip(fact["spans"], fact["as_printed"])):
+            if not fact["spans"] or len(fact["spans"]) != len(fact["as_printed"]) or any(
+                    text[s:e] != p for (s, e), p in zip(fact["spans"], fact["as_printed"])):
                 findings.append(where + f"fact {fact['name']} is not verbatim at its spans")
-        defect = extended.get(name, {}).get("file_defect", {}).get("file_defect")
+        file_defect = extended.get(name, {}).get("file_defect", {})
+        defect = file_defect.get("file_defect")
         want = {"conflict": "review", "stray": "detach", "duplicate": "drop_duplicate"}.get(defect, "keep")
         if row["disposition"] != want:
             findings.append(where + f"disposition {row['disposition']!r}, the file defect calls for {want!r}")
+        flag = (dfe_spec.CONFLICT_FLAGS.get(file_defect.get("field", "")) if defect == "conflict"
+                else defect if defect in ("stray", "duplicate") else None)
+        if flag is not None and flag not in row["flags"]:
+            findings.append(where + f"the {defect} file defect calls for flag {flag!r}")
     bundle_docs: dict[str, set[str]] = {}
     if (root / "bundles.jsonl").exists():
         bundle_docs = {b["document_id"]: {d["document_id"] for d in b["documents"]} for b in _read(root / "bundles.jsonl")}
     claim_files = {m: rows_ for m, rows_ in by_matter.items() if any(r["group_role"] == "claim_form" for r in rows_)}
     if {p["matter_id"] for p in packages} != set(claim_files) or len(packages) != len(claim_files):
         findings.append("packages.jsonl does not hold one package per claim file")
+    roles = {r["document_id"]: r["group_role"] for r in truth}
     for package in packages:
         where = f"{package['matter_id']}: package "
         placed = [package["parent"]["document_id"]] if package["parent"] else []
@@ -490,7 +497,7 @@ def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[s
         members = {r["document_id"] for r in by_matter.get(package["matter_id"], [])}
         if len(placed) != len(set(placed)) or set(placed) != members:
             findings.append(where + "does not place each document of the claim file exactly once")
-        if not package["parent"]:
+        if not package["parent"] or roles.get(package["parent"]["document_id"]) != "claim_form":
             findings.append(where + "has no claim form as its parent")
         bundle = package.get("claim_file_bundle")
         if bundle is not None and bundle_docs.get(bundle) != members:

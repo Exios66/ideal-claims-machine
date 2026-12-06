@@ -46,7 +46,9 @@ def _spans(text: str, printed: str) -> list[tuple[int, int]]:
 
 def own_facts(kind: str, entities: dict[str, Any], text: str) -> tuple[list[dict[str, Any]], list[str]]:
     """The attachment's own facts found verbatim in ``text``, and the names of those it states
-    by construction that the text as delivered no longer shows (destroyed by noise)."""
+    by construction that the text as delivered no longer shows (destroyed by noise). A list fact
+    the text shows only in part is expected with its legible items; each lost item is named
+    ``name[i]``, its place in the list as printed."""
     found, lost = [], []
     for fact in spec.FACTS.get(kind, ()):
         printed = _renderings(fact, entities.get(fact.name))
@@ -60,6 +62,7 @@ def own_facts(kind: str, entities: dict[str, Any], text: str) -> tuple[list[dict
             continue
         if fact.type == "entity_list":
             value: Any = [p for p, _ in legible]
+            lost += [f"{fact.name}[{i}]" for i, (_, s) in enumerate(hits) if not s]
         elif fact.type == "money":
             value = round(float(entities[fact.name]), 2)
         else:
