@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from icm.audit.contract import audit
 from icm.cli import main
 from icm.config import GenConfig, load_config
@@ -50,10 +52,16 @@ def test_dataset_conforms_to_the_mailroom_contract(cfg, tmp_path):
     for row in truth:
         native = decode_gt_fields(row["gt_fields"])
         extraction = ClaimExtraction.model_validate(native)
-        seen["determination"].add(extraction.coverage_determination)
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        if row["group_role"] == "claim_form":
+            # a notice of loss states no determination, so it is labelled with none
+            assert extraction.coverage_determination is None
+            assert presence["coverage_determination"] == "schema_documented_absence"
+        else:
+            seen["determination"].add(extraction.coverage_determination)
         seen["intent"].add(extraction.intent)
         seen["claim_type"].add(extraction.claim_type)
-        assert set(json.loads(row["gt_fields"]["gt_presence"])) == set(contract.FIELD_TYPES)
+        assert set(presence) == set(contract.FIELD_TYPES)
     assert seen["determination"] == set(contract.DETERMINATIONS)
     assert seen["intent"] == {"claim_filing", "coverage_determination"}
     assert seen["claim_type"] == {"auto", "property", "liability"}
@@ -202,3 +210,68 @@ def test_hub_export_refuses_a_dataset_that_fails_the_audit(cfg, tmp_path):
     _edit_first_truth_row(tmp_path / "data", lambda row: row.update(expected_subclass="carrier"))
     with pytest.raises(SystemExit, match="audit finding"):
         export_hub(tmp_path / "data", tmp_path / "hub")
+
+
+def _edit_rows(root: Path, name: str, edit) -> None:
+    path = root / name
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    edit(lines)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in lines))
+
+
+def test_audit_catches_a_repeated_input_document(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    _edit_rows(tmp_path, "default.jsonl", lambda rows: rows.append(dict(rows[0])))
+    assert "default.jsonl repeats a filename" in audit(tmp_path)
+
+
+def test_audit_reports_bad_values_instead_of_crashing(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["gt_fields"]["claimed_amount"] = "not-money"
+        rows[1]["gt_fields"]["supporting_documents"] = json.dumps([7])
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    findings = audit(tmp_path)
+    assert any("'not-money' is not an amount" in f for f in findings)
+    assert any("supporting_documents entry 7 is not text" in f for f in findings)
+
+
+def test_audit_checks_the_payable_amount(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def overpay(rows):
+        rows[0]["decision"]["payable_cents"] += 100
+
+    _edit_rows(tmp_path, "claims.jsonl", overpay)
+    assert any("stored decision does not match re-derivation" in f for f in audit(tmp_path))
+
+
+@pytest.mark.parametrize("weights", [
+    {"lob_weights": {"auto": -1.0, "property": 2.0}},
+    {"lob_weights": {"auto": float("inf")}},
+    {"lob_weights": {"auto": float("nan")}},
+    {"lob_weights": {"auto": 1e308, "property": 1e308}},
+    {"defect_weights": {"late_notice": -1.0}},
+    {"defect_weights": {"late_notice": float("nan")}},
+    {"defect_weights": {"late_notice": float("inf")}},
+    {"defect_weights": {"over_limit": 0.0}},
+    {"n_claims": 900_001},
+])
+def test_config_rejects_weights_random_choices_would_mishandle(weights):
+    with pytest.raises(ValueError):
+        GenConfig.model_validate(weights)
+
+
+def test_zero_weights_still_leave_choices_out():
+    GenConfig.model_validate({"lob_weights": {"auto": 0.0, "property": 1.0},
+                              "defect_weights": {"late_notice": 0.0, "over_limit": 1.0}})
+
+
+def test_a_selected_defect_is_never_silently_skipped():
+    cfg = GenConfig(n_claims=60, seed=3, defect_rate=1.0, lob_weights={"liability": 1.0},
+                    defect_weights={"below_deductible": 1.0})
+    for index in range(cfg.n_claims):
+        gen = generate_claim(cfg, index)
+        assert gen.defect is not None and gen.defect.kind == "below_deductible"

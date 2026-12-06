@@ -35,10 +35,15 @@ def audit(dataset_dir: str | Path) -> list[str]:
         if hashlib.sha256((root / name).read_bytes()).hexdigest() != info["sha256"]:
             findings.append(f"{name}: sha256 differs from the manifest")
 
-    default = {r["filename"]: r for r in _read(root / "default.jsonl")}
+    default_rows = _read(root / "default.jsonl")
+    default = {r["filename"]: r for r in default_rows}
     truth = _read(root / "ground_truth.jsonl")
-    if len(default) != len(truth) or len({r["filename"] for r in truth}) != len(truth):
-        findings.append("filenames are not unique or the two row sets differ in size")
+    if len(default) != len(default_rows):
+        findings.append("default.jsonl repeats a filename")
+    if len({r["filename"] for r in truth}) != len(truth):
+        findings.append("ground_truth.jsonl repeats a filename")
+    if set(default) != {r["filename"] for r in truth}:
+        findings.append("default.jsonl and ground_truth.jsonl do not hold the same documents")
 
     by_matter: dict[str, list[dict[str, Any]]] = {}
     for row in truth:
@@ -96,11 +101,19 @@ def audit(dataset_dir: str | Path) -> list[str]:
                 continue
             if kind in VERBATIM_TYPES and str(value) not in text:
                 findings.append(where + f"{field} value {value!r} is not in the text verbatim")
-            if kind == "money" and mailroom_money(float(value)) not in text:
-                findings.append(where + f"{field} amount {value} is not printed in the text")
+            if kind == "money":
+                try:
+                    amount = float(value)
+                except (TypeError, ValueError):
+                    findings.append(where + f"{field} value {value!r} is not an amount")
+                else:
+                    if mailroom_money(amount) not in text:
+                        findings.append(where + f"{field} amount {value} is not printed in the text")
             if field in ("damages_description", "denial_reasons", "supporting_documents"):
                 for piece in value if isinstance(value, list) else [value]:
-                    if piece not in text:
+                    if not isinstance(piece, str):
+                        findings.append(where + f"{field} entry {piece!r} is not text")
+                    elif piece not in text:
                         findings.append(where + f"{field} entry {piece[:40]!r} is not in the text verbatim")
         by_matter.setdefault(row["matter_id"], []).append(row)
 
@@ -117,7 +130,8 @@ def audit(dataset_dir: str | Path) -> list[str]:
     for line in _read(root / "claims.jsonl"):
         again = rederive(line["claim"])
         decision = line["decision"]
-        if (again["determination"], again["reasons"]) != (decision["determination"], sorted(decision["reasons"])):
+        if (again["determination"], again["reasons"], again["payable_cents"]) != (
+                decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
             findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
     return findings
 
@@ -128,9 +142,8 @@ def mailroom_money(amount: float) -> str:
 
 def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str]:
     """PDF and page-image checks: files match their hashes, the PDF states exactly the words of
-    ``doc_text``, uses only the vendored fonts, carries the marking band and provenance."""
-    from collections import Counter
-
+    ``doc_text`` in the same order, uses only the vendored fonts, carries the marking band and
+    provenance."""
     from pypdf import PdfReader
 
     from ..render.to_pdf import PROVENANCE_SUBJECT, VENDORED_FONT_NAMES, pdf_text
@@ -145,9 +158,12 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
             if hashlib.sha256((root / page["path"]).read_bytes()).hexdigest() != page["sha256"]:
                 findings.append(where + f"{page['path']} sha256 differs from renditions.jsonl")
         text = default.get(record["filename"], {}).get("doc_text", "")
-        printed = Counter(" ".join(pdf_text(data)).split())
-        if printed != Counter(text.split()):
-            findings.append(where + "pdf text does not state exactly the words of doc_text")
+        # Compared as a sequence, not a bag of words: a PDF whose sentences or fields are
+        # rearranged says something else, even though every word is still there.
+        printed, expected = " ".join(pdf_text(data)).split(), text.split()
+        if printed != expected:
+            at = next((i for i, (p, e) in enumerate(zip(printed, expected)) if p != e), min(len(printed), len(expected)))
+            findings.append(where + f"pdf text does not state exactly the words of doc_text in order (first difference at word {at})")
         reader = PdfReader(io.BytesIO(data))
         if (reader.metadata or {}).get("/Subject") != PROVENANCE_SUBJECT:
             findings.append(where + "pdf lacks the synthetic provenance subject")
