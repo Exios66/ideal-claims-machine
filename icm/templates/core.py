@@ -139,7 +139,8 @@ def determination_letter(claim: Claim, decision: Decision) -> tuple[Doc, Documen
     d.line(f"We have reviewed the {line_.title.lower()} claim reported for the following loss:")
     d.line(F("damages_description", claim.loss.description), role="quote")
     d.blank()
-    d.kv("Coverage Determination", F("coverage_determination", title), hint="total")
+    # The whole line is the first checklist entry; the title alone is the determination.
+    d.kv("Coverage Determination", F("coverage_determination", title), hint="total", field="claim_checklist")
     d.kv("Amount Claimed", F("claimed_amount", money(claim.claimed_cents)))
 
     checklist = [f"Coverage Determination: {title}"]

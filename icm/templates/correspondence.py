@@ -88,7 +88,7 @@ def reservation_of_rights(claim: Claim) -> tuple[Doc, DocumentLabel]:
     d.line(F("damages_description", claim.loss.description), role="quote")
     d.blank()
     d.kv("Amount Claimed", F("claimed_amount", money(claim.claimed_cents)))
-    d.kv("Coverage Determination", F("coverage_determination", "Pending"), hint="total")
+    d.kv("Coverage Determination", F("coverage_determination", "Pending"), hint="total", field="claim_checklist")
     d.blank()
     ror = "Reservation Of Rights: our investigation continues under a full reservation of rights"
     d.line([F("claim_checklist", ror), "."])

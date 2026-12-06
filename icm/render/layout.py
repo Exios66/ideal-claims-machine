@@ -63,6 +63,9 @@ class KV:
     indent: str = ""
     #: Styling hint: "money" right-aligns, "wide" spans a whole form row, "total" emphasises.
     hint: str = ""
+    #: Scored field the whole printed ``<label>: <value>`` is an occurrence of (a checklist
+    #: entry that quotes its line), besides any field runs inside the value.
+    field: str | None = None
 
 
 @dataclass
@@ -105,8 +108,8 @@ class Doc:
         self.blocks.append(Blank())
         return self
 
-    def kv(self, label: str, value: "str | Run | Runs", hint: str = "") -> "Doc":
-        self.blocks.append(KV(label, _runs(value), hint=hint))
+    def kv(self, label: str, value: "str | Run | Runs", hint: str = "", field: str | None = None) -> "Doc":
+        self.blocks.append(KV(label, _runs(value), hint=hint, field=field))
         return self
 
     def section(self, heading: str, kind: str = "text") -> Section:
