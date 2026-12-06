@@ -21,9 +21,9 @@ Nothing here is registered in mailroom-dojo yet (the handoff asks for the DFE an
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Mapping
 
 #: The proposed ``attachment/core.v1`` schema, typed as dojo types fields.
 FIELD_TYPES: Mapping[str, str] = MappingProxyType({

@@ -2,7 +2,7 @@
 # Local verification: this repository does not use GitHub Actions. Run from the repository root
 # in an environment with the extras installed:
 #
-#   pip install -e ".[dev,hub,render]" && python -m playwright install chromium
+#   pip install -e ".[dev,hub,render]" && python -m playwright install chromium   # dev pins ruff
 #   apt-get install tesseract-ocr          # scanned image grades
 #   ICM_MAILROOM_DOJO_SRC=<mailroom-dojo checkout at contract.MAILROOM_DOJO_COMMIT>  # dojo checks
 #
@@ -19,6 +19,12 @@ twice() {  # twice <name> <icm generate args...>
   diff -r "$out/$name-a" "$out/$name-b"
   icm audit "$out/$name-a"
 }
+
+echo "== lint (ruff, pinned in pyproject.toml's dev extra)"
+want=$(grep -o 'ruff==[0-9.]*' pyproject.toml | cut -d= -f3)
+have=$(ruff --version | cut -d' ' -f2)
+[ "$have" = "$want" ] || { echo "ruff $have is installed; this check lints with ruff $want (pip install -e '.[dev]')"; exit 1; }
+ruff check icm tests scripts
 
 echo "== tests"
 pytest -rs

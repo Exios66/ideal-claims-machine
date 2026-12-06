@@ -43,7 +43,7 @@ def normalized_text_sha256(text: str) -> str:
 
 def document_id(filename: str) -> str:
     """The mailroom rule: ``DOC-`` + first 16 hex of sha256(source_corpus + newline + filename)."""
-    return "DOC-" + hashlib.sha256(f"{contract.SOURCE_CORPUS}\n{filename}".encode("utf-8")).hexdigest()[:16]
+    return "DOC-" + hashlib.sha256(f"{contract.SOURCE_CORPUS}\n{filename}".encode()).hexdigest()[:16]
 
 
 def split_of(filename: str) -> str:

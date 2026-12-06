@@ -10,14 +10,13 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm import splits
 from icm.audit.contract import audit
 from icm.classes.registry import OTHER, OTHER_KINDS
 from icm.config import GenConfig, OtherMailConfig
 from icm.export.mailroom import write_dataset
 from icm.mail.other import HELDOUT_ONLY, TEMPLATES, TRIAGE, generate_other
+from pydantic import ValidationError
 
 from .conftest import LOBS
 
@@ -146,7 +145,7 @@ def test_every_template_renders_on_its_own():
 
     for kind, make in TEMPLATES.items():
         for variant in ("vendor_invoice", "past_due_invoice", "utility_bill") if kind == "invoice" else (kind,):
-            doc, values = make(Ctx(random.Random(7), date(2026, 11, 1), variant))
+            _doc, values = make(Ctx(random.Random(7), date(2026, 11, 1), variant))
             assert values["other_kind"] == kind and set(values) <= set(OTHER.field_types)
 
 

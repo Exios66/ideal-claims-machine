@@ -10,14 +10,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.generate import generate_claim
 from icm.noise import image
 from icm.noise.text import EMPTY_CAUSE, Degraded, _span_status, relabel
+from pydantic import ValidationError
 
 
 def _scans_available() -> bool:
@@ -32,7 +31,7 @@ def _scans_available() -> bool:
         with sync_playwright() as p:
             p.chromium.launch().close()
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - any launch failure means no browser
         return False
 
 
@@ -135,11 +134,10 @@ def test_manifest_records_the_ocr_engine(scans):
 @needs_scan
 def test_scanned_truth_scores_perfectly_under_dojo(scans):
     pytest.importorskip("mailroom_dojo.field_scoring", reason="mailroom-dojo not installed")
-    from mailroom_dojo.field_scoring import score_extraction
-    from mailroom_dojo.profile import load_scoring_profile
-
     from icm.export.mailroom import decode_gt_fields
     from icm.schema import contract
+    from mailroom_dojo.field_scoring import score_extraction
+    from mailroom_dojo.profile import load_scoring_profile
 
     from .test_mailroom_dojo import CLIENT
 

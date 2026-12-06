@@ -1,7 +1,6 @@
 from datetime import date
 
 import pytest
-
 from icm.config import GenConfig
 from icm.world.reference import LINES
 
