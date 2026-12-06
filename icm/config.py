@@ -50,7 +50,7 @@ class OtherMailConfig(BaseModel):
 
 
 #: The correspondence stream's default scenario mix (``icm.mail.correspondence.SCENARIOS``):
-#: each of the nine subclasses gets the same expected share (3 in 20 documents).
+#: each of the nine subclasses gets the same expected share, 3 of every 27 documents (20 matters).
 DEFAULT_CORRESPONDENCE_SCENARIOS = {
     "vendor_dispute": 1.0, "kickoff": 1.0, "policy_change": 1.0, "launch": 1.0, "courtesy": 3.0,
     "single_letter": 2.0, "single_demand": 2.0, "single_attorney_demand": 2.0, "single_memo": 1.0,
