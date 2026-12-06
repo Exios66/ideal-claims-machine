@@ -11,7 +11,7 @@ from icm.rules.engine import FRAUD_REFER_THRESHOLD, decide, fraud_score
 from icm.rules.rederive import rederive
 from icm.scenarios import defects
 from icm.world import reference as ref
-from icm.world.sampler import sample_claim
+from icm.world.sampler import MAX_CLAIMS, sample_claim
 
 from .conftest import AS_OF, LOBS
 
@@ -28,7 +28,7 @@ def agree(claim):
 
 
 @settings(max_examples=300, deadline=None)
-@given(seed=st.integers(0, 2**32), index=st.integers(0, 10**6), lob=st.sampled_from(LOBS),
+@given(seed=st.integers(0, 2**32), index=st.integers(0, MAX_CLAIMS - 1), lob=st.sampled_from(LOBS),
        as_of=st.dates(date(2015, 1, 1), date(2035, 12, 31)))
 def test_clean_claim_invariants(seed, index, lob, as_of):
     claim = clean(seed, index, lob, as_of)
@@ -47,7 +47,7 @@ def test_clean_claim_invariants(seed, index, lob, as_of):
 
 
 @settings(max_examples=300, deadline=None)
-@given(seed=st.integers(0, 2**32), index=st.integers(0, 10**6), lob=st.sampled_from(LOBS),
+@given(seed=st.integers(0, 2**32), index=st.integers(0, MAX_CLAIMS - 1), lob=st.sampled_from(LOBS),
        kind=st.sampled_from(sorted(defects.REGISTRY)))
 def test_each_defect_breaks_exactly_its_rule(seed, index, lob, kind):
     claim = clean(seed, index, lob)
@@ -84,3 +84,39 @@ def test_reference_data_is_consistent(lob):
         assert set(peril.extra_documents) <= set(ref.ATTACHMENT_LABELS)
     assert set(line.base_documents) <= set(ref.ATTACHMENT_LABELS)
     assert {reason for _, reason in defects.REGISTRY.values()} <= set(ref.REASONS)
+
+
+def test_defects_record_every_policy_field_they_change():
+    import copy
+
+    for kind in defects.REGISTRY:
+        for index in range(40):
+            claim = sample_claim(substream(9, "claim", index), index, ("auto", "property", "liability")[index % 3],
+                                 date(2026, 12, 1))
+            if kind not in defects.applicable(claim):
+                continue
+            before = copy.deepcopy(claim)
+            defect = defects.inject(claim, kind, substream(9, "defect", index))
+            for path in ("policy.effective", "policy.expiration"):
+                section, field = path.split(".")
+                if getattr(getattr(before, section), field) != getattr(getattr(claim, section), field):
+                    assert path in defect.touched, (kind, index, path, defect.touched)
+
+
+def test_an_excluded_peril_brings_its_own_documents():
+    for index in range(60):
+        claim = sample_claim(substream(4, "claim", index), index, ("auto", "property", "liability")[index % 3],
+                             date(2026, 12, 1))
+        defects.inject(claim, "excluded_peril", substream(4, "defect", index))
+        line = ref.LINES[claim.lob]
+        peril = line.peril(claim.loss.peril)
+        assert [a.kind for a in claim.attachments] == list(dict.fromkeys((*line.base_documents, *peril.extra_documents)))
+        has_report = any(a.kind in ("police_report", "fire_report") for a in claim.attachments)
+        assert (claim.loss.authority_report_number is not None) == has_report
+
+
+def test_claim_serials_never_wrap():
+    from icm.world.sampler import MAX_CLAIMS
+
+    with pytest.raises(ValueError, match="serial range"):
+        sample_claim(substream(1, "claim", MAX_CLAIMS), MAX_CLAIMS, "auto", date(2026, 12, 1))
