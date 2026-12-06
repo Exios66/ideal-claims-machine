@@ -1,6 +1,7 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review, revision 6 · 2026-12-03 · phases 0–2 built; phase 3 built except health
+**Status:** draft for review, revision 7 · 2026-12-06 · phases 0–3 built (health and the frozen-sandbox
+baseline run excepted, see section 13); phase 4 in progress
 (stack 4: `docs/superpowers/plans/2026-12-06-stack-04-claim-files.md`)
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
@@ -21,7 +22,10 @@ corpus (section 3). Revision 3 records two decisions (section 10a): output is a 
 dataset, and integration lands in mailroom-dojo while the sandbox is frozen as a baseline. Revision 4
 adds the Hugging Face survey (section 2a) and the decided noise principle (section 9).
 Revision 5 makes rendered PDFs, attachments and scanned-page images first-class (sections
-4a and 6a) and moves them forward in the build order.
+4a and 6a) and moves them forward in the build order. Revision 7 brings the plan in line with
+what was built through phase 3: mailroom-dojo replaces `llm-dojo-scoring` throughout, the
+stack and output layout match the code, and it records two decisions made while building:
+the matter split (section 10) and claim packages (section 10).
 
 Items marked **[my call]** are decisions made in this draft that nobody has confirmed yet.
 Section 14 lists the questions whose answers would change what gets built.
@@ -62,7 +66,7 @@ examples on demand.
 ### Non-goals
 
 - No extraction model, mailroom pipeline or scorer in this repository; it produces their
-  inputs in their format and leaves scoring to `llm-dojo-scoring`.
+  inputs in their format and leaves scoring to mailroom-dojo.
 - No actuarially correct pricing or reserving. Money rules need to be internally consistent
   and plausible, not calibrated to a real book.
 - No long-form policy contracts. A one-page declarations page is in scope as a supporting
@@ -305,15 +309,19 @@ so any stage can be rerun alone and stages can be developed independently.
 | 4 Render | document plan → clean text (and, later, clean PDF with boxes) + label record | Label is written by the same code that places the text; verbatim contract asserted here |
 | 5 Fill noise | clean → "as filled" | Changes what the document says; label follows the as-printed value |
 | 6 Capture noise | as-filled → degraded text, or scanned image → OCR text | Verbatim contract re-checked; a field that no longer survives is re-coded, never left wrong |
-| 7 Export | label records → mailroom-dataset rows | Validated against `InsuranceClaimExtraction` and the scorer's registry |
-| 8 Score & QA | dataset → coverage report; pipeline runs → `llm-dojo-scoring` | The mailroom's own scorer is the scorer; this repo only audits the generator |
+| 7 Export | label records → mailroom-dataset rows, claim packages, Hub parquet | Validated against the `insurance_claim` contract pinned from mailroom-dojo |
+| 8 Score & QA | dataset → coverage report and `icm audit`; pipeline runs → mailroom-dojo | The mailroom's own scorer is the scorer; this repo only audits the generator |
 
-**Stack [my call]:** Python 3.12 (matches both mailroom repositories); pydantic v2; one
-template definition per form that renders to both plain text and HTML, so the text and
-image modalities share a layout and a label; HTML → PDF with headless Chromium for the
-image modality; `pypdf` for filling real blank forms; OpenCV + Augraphy for image
-degradation; Typer CLI; pytest + Hypothesis. `llm-dojo-scoring` is a pinned dependency
-for schema validation and scoring, not reimplemented.
+**Stack (as built):** Python 3.11 or later; pydantic v2; one layout model per document
+(`icm/render/layout.py`) that renders to plain text with spans and to HTML, so the text and
+image modalities share a layout and a label; HTML → PDF with Playwright's pinned Chromium,
+PDF → PNG with pypdfium2, PDF merging and metadata with pypdf (the `render` extra, pinned so
+bytes are reproducible); pyarrow for the Hub export (the `hub` extra); an argparse CLI
+(`icm generate | audit | gallery | export-hub`); pytest + Hypothesis. Image degradation
+(phase 4) uses Pillow and NumPy, and the OCR text of degraded pages comes from the
+Tesseract binary. No mailroom code is a runtime dependency: the contract is pinned in
+`icm/schema/contract.py` and checked against a mailroom-dojo checkout by
+`tests/test_mailroom_dojo.py` (`ICM_MAILROOM_DOJO_SRC`).
 
 ---
 
@@ -634,22 +642,48 @@ shipped with an image is produced by actually running OCR on it:
 
 ## 10. Outputs for the mailroom pipeline
 
-The export is the mailroom-dataset row format, so a generated set can be loaded by the
-sandbox and scored by `llm-dojo-scoring` with no adapter on their side.
+The export is the mailroom-dataset row format, so a generated set can be loaded and scored
+by mailroom-dojo with no adapter on its side (`icm export-hub` writes the Hub layout its
+importer reads).
 
 ```
 dataset/
-  manifest.json          config, seed, generator version, pinned scorer version, coverage matrix
-  default.jsonl          filename, doc_text, prompt, metadata
-  ground_truth.jsonl     the 35 ground-truth columns, gt_fields with gt_presence
-  bundles.jsonl          claim files: related documents under one matter_id
-  extended/<doc>.json    Layer B sidecar (spans, as-printed values, defects, world)
-  pdf/<doc>.pdf          rendered document (clean, and each degraded grade rasterised)
-  pages/<doc>/<grade>/*.png   page images per quality grade
-  ocr/<doc>/<grade>.txt  text recovered by OCR from those images
-  claim_files/<matter>.pdf    the whole claim file as one PDF, attachments in arrival order
-  defects.jsonl          registry of every injected defect
+  manifest.json              config, seed, generator version, pinned contract, file hashes,
+                             coverage per axis (required values and any missing)
+  default.jsonl              filename, doc_text, prompt, metadata (one row per document)
+  ground_truth.jsonl         the ground-truth columns, gt_fields with gt_presence
+  bundles_default.jsonl      one row per claim package, doc_text = its documents' texts
+  bundles_ground_truth.jsonl the package's 17 fields merged from its documents
+  bundles.jsonl              package composition: documents in order, offsets, pages, PDF
+  extended/<doc>.json        Layer B sidecar (spans, as-printed values, defects, world)
+  renditions.jsonl           per document: PDF and page images with hashes   (pdf, png)
+  pdf/<doc>.pdf              rendered document                                (pdf)
+  pages/<doc>/*.png          page images                                      (png)
+  claim_files/<package>.pdf  a package's documents' PDFs in order             (pdf)
+  defects.jsonl              registry of every injected defect
+  [phase 4, to build] grades/<grade>/... degraded text, page images and OCR text per grade
 ```
+
+**Matter split (decided, phase 3).** The mailroom split rule is `md5(filename) % 10 == 0` →
+test. Applied to independent filenames it would scatter one claim's documents across train
+and test, leaking the claim. The claim's split is computed once from its matter, and each
+document's filename carries a small salt chosen so that its own md5 split equals the matter's
+(`icm/export/mailroom.py`, `filename_of`); the rule is unchanged for consumers, and the audit
+fails any matter whose documents are not all in one split.
+
+**Claim packages (decided, phase 3).** A claim's documents also ship bundled, the way they
+reach a mailroom, so a model reads every form at once (`icm/export/bundles.py`):
+
+- `claim_submission`: what the claimant sends — cover letter, claim form and every
+  attachment received, in arrival order; intent `claim_filing`.
+- `claim_file`: the whole file, carrier documents included; intent
+  `coverage_determination`.
+
+A package's text is its documents' full texts joined by a form feed. Its labels are merged
+from its documents' labels with every span shifted into the package text (the determination
+and denial reasons are the latest document's; lists are unioned, keywords capped at the
+schema's 8). Its PDF is its documents' PDFs in order. The audit re-checks text, offsets,
+spans, split and PDF words for every package; `icm export-hub --bundles` exports them.
 
 - `annotation_method = synthetic`, `annotation_source` names this generator and version,
   `source_corpus` is a new corpus key for this suite.
@@ -728,11 +762,12 @@ repository's master design, once this plan is approved.
 - **Contract tests:** every emitted row validates against `InsuranceClaimExtraction`, the
   empty-field contract and the scorer's registry; every `populated` scalar is found
   verbatim in `doc_text`; determination and denial reasons are consistent.
-- **Perfect-answer test:** feeding the ground truth back to `llm-dojo-scoring` as a
-  prediction must score 1.0 on every scored field. This catches labels the scorer cannot
-  credit.
-- **Round-trip test (images):** text read back from the clean PDF inside each label box
-  must equal the as-printed value.
+- **Perfect-answer test:** feeding the ground truth back to mailroom-dojo's field scorers
+  as a prediction must score 1.0 on every scored field, for documents and both package
+  kinds (built: `tests/test_mailroom_dojo.py`). This catches labels the scorer cannot credit.
+- **Round-trip test (images):** text read back from the clean PDF must state exactly the
+  words of `doc_text`, in order (built, in `icm audit`). Per-field label boxes, and reading
+  each as-printed value back from its box, are not built yet (phase 6).
 - **Property-based tests:** world invariants (dates ordered, totals sum, checksums valid)
   hold for any seed; an injected defect breaks exactly the invariant it claims to.
 - **Double derivation:** outcome engine and independent re-derivation agree on clean data
@@ -777,7 +812,7 @@ Each phase ends with something usable by the mailroom team.
 | 0 Foundations | Repo skeleton, config, seeding, CLI, CI, pinned contract versions | `icm generate --config configs/smoke.yaml --out out/smoke` runs and is deterministic |
 | 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows run through the frozen sandbox and score 1.0 against themselves; mailroom-dojo module planned |
 | 2 World + rules | World sampler, rule engine with reason codes, defect registry, double derivation for auto, property and liability | Invariant and double-derivation tests pass over 10k claims |
-| 3 First claim files, three renditions | Render engine (layout → PDF, page images, text) and templates for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement; plus the core attachments (police report, medical bill, estimate, receipt, cover letter) | A balanced set covering every `claim_type`, determination and intent value exists as PDF, clean image and clean text; text rows scored in the frozen sandbox and imported in mailroom-dojo; contact sheets reviewed for likeness |
+| 3 First claim files, three renditions | Render engine (layout → PDF, page images, text) and templates for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement; plus the core attachments (police report, medical bill, estimate, receipt, cover letter); claim packages | A balanced set covering every `claim_type`, determination and intent value exists as PDF, clean image and clean text; text rows and packages scored and imported in mailroom-dojo; contact sheets reviewed for likeness. **Built**, except the health line and the frozen-sandbox baseline run, which is superseded by mailroom-dojo as the scorer and stays open only as an optional comparison |
 | 4 Noise, all renditions | Content and fill noise; capture noise Q1–Q5 on images with real OCR text; text ladder T1–T4; extractability status and document grades | Paired set at every grade; score drop attributable per grade and field; unreadable fields correctly unscored |
 | 5 Full attachment library and claim-file defects | Legal papers, transcripts, medical records, identity and status documents; cross-document conflicts; missing and stray attachments; streams with distractors | Every attachment family renders; claim files import in mailroom-dojo; grouping and review expectations scored |
 | 6 Standard form layouts | Structural clones of the standard loss-notice families; health professional, institutional and dental forms; bring-your-own-blank fill | Round-trip test passes on every field of every form |
@@ -815,10 +850,10 @@ section 10a.
 
 Question 3 of revision 2 (labels under noise) is decided in section 9.
 
-2. **How should attachments route?** Inside a claim file, is a police report or a cover
-   letter expected to classify as `insurance_claim`, or as its own class (`correspondence`,
-   or a new one)? My default: `insurance_claim` with a `group_role`, since the existing
-   classes have no slot for police reports, bills or court papers.
+2. *(decided in phase 3: attachments classify as `insurance_claim` with their `group_role`
+   and intent `other`, and never label a claimed amount or policy number they do not
+   state; recorded for mailroom-dojo in `docs/handoff/mailroom-dojo-requirements.md`,
+   item 6.)*
 4. **Market.** Which country's insurance conventions the documents follow. Phases 0–2
    assume the United States (dollars, US addresses, US lines of business).
 5. **Licences for our own release.** One for the code and one for the dataset. Suggested:
