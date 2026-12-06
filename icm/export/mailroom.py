@@ -152,8 +152,12 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
     names = [filename_of(cfg, claim.index, d.doc_kind) for d in gen.documents]
     ids = [document_id(n) for n in names]
     rows = []
-    for position, (doc, filename, doc_id, record) in enumerate(zip(gen.documents, names, ids, noise), start=1):
-        review = bool(record and record["review_expected"])
+    content = gen.content or [{}] * len(gen.documents)
+    for position, (doc, filename, doc_id, record, written) in enumerate(
+            zip(gen.documents, names, ids, noise, content), start=1):
+        # Review if what the claimant wrote, or what the text or scan lost, leaves it short.
+        reasons = [r["review_reason"] for r in (written, record) if r and r.get("review_expected")]
+        review = bool(reasons)
         metadata = {
             "category": claim.lob,
             "peril": claim.loss.peril,
@@ -187,7 +191,7 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "expected_specialist": contract.SPECIALIST,
             "expected_stage": "review" if review else "archived",
             "review_expected": "true" if review else "false",
-            "review_reason": record["review_reason"] if review else "",
+            "review_reason": reasons[0] if review else "",
             "retry_expected": "false",
             "expected_post_retry_state": "",
             "annotation_source": contract.SOURCE_CORPUS,
@@ -218,6 +222,8 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "defect": gen.defect.kind if gen.defect else "",
             "fields": {n: l.model_dump(mode="json") for n, l in doc.fields.items()},
         }
+        if written and written.get("fields"):
+            extended["content_noise"] = written
         if record is not None and cfg.image_grade != "Q1":
             extended["scan_noise"] = record
         elif record is not None and cfg.text_grade != "T0":

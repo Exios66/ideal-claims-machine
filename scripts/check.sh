@@ -39,6 +39,10 @@ for grade in T1 T2 T3 T4; do
   cmp "$out/smoke-a/claims.jsonl" "$out/$grade-a/claims.jsonl"
 done
 
+echo "== content noise, alone and under T3: deterministic, conforms"
+twice content --config configs/smoke.yaml --content-noise-rate 0.4
+twice content-t3 --config configs/smoke.yaml --content-noise-rate 0.4 --text-grade T3
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null

@@ -1,7 +1,7 @@
 # Ideal Claims Machine — design and build plan
 
 **Status:** draft for review, revision 7 · 2026-12-06 · phases 0–3 built (health and the frozen-sandbox
-baseline run excepted, see section 13); phase 4 in progress (text grades T1–T4 and scan grades Q2–Q5 built; content and fill noise to come)
+baseline run excepted, see section 13); phase 4 in progress (text grades T1–T4, scan grades Q2–Q5 and content noise built; fill noise to come)
 (stack 4: `docs/superpowers/plans/2026-12-06-stack-04-claim-files.md`)
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
@@ -594,7 +594,9 @@ images (PDF extraction and form flattening damage text even with no scan involve
 (phase 4, `icm/noise/text.py`):** `text_grade` T0–T4, paired on the same claims; labels follow
 the damage through a per-character origin map; `clear`, `degraded` and `unreadable` statuses;
 completeness and extractability grades; review routing with cause `reporting_incomplete`.
-`misstated` and `ambiguous` arrive with content noise (layer 1).
+Content noise (layer 1) is built too (`icm/noise/content.py`, `content_noise_rate`): reformatted,
+misstated, ambiguous and unknown values on claimant-written documents, printed in text and PDF
+alike, labelled as the page states them with the truth in the sidecar.
 
 | Tier | `doc_text` looks like |
 |---|---|
