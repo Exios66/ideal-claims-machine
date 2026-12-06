@@ -127,3 +127,48 @@ def test_gallery_lists_every_document_with_its_labels(rendered, tmp_path):
         assert all((tmp_path / "gallery" / im["full"]).exists() for im in doc["images"])
         assert (tmp_path / "gallery" / doc["pdf"]).exists()
     assert (tmp_path / "gallery" / "contact_sheet.pdf").exists()
+
+
+def test_audit_reports_rendered_files_it_cannot_index(rendered, tmp_path):
+    import shutil
+
+    copy = tmp_path / "copy"
+    shutil.copytree(rendered, copy)
+    lines = (copy / "renditions.jsonl").read_text().splitlines()
+    (copy / "renditions.jsonl").write_text("".join(line + "\n" for line in lines[1:]))
+    assert any("renditions.jsonl has no record for 1 document" in f for f in audit(copy))
+    (copy / "renditions.jsonl").unlink()
+    assert "renditions.jsonl is missing: the rendered PDFs and page images cannot be audited" in audit(copy)
+
+
+def test_renderer_stops_playwright_when_the_browser_fails_to_start(monkeypatch):
+    from icm.render import to_pdf
+
+    stopped = []
+
+    class Driver:
+        class chromium:  # noqa: N801 - mirrors the Playwright attribute
+            @staticmethod
+            def launch():
+                raise RuntimeError("no browser")
+
+        def stop(self):
+            stopped.append(True)
+
+    class Factory:
+        def start(self):
+            return Driver()
+
+    monkeypatch.setattr(playwright, "sync_playwright", lambda: Factory())
+    with pytest.raises(RuntimeError, match="no browser"):
+        with to_pdf.PdfRenderer():
+            pass
+    assert stopped == [True]
+
+
+def test_standalone_field_keeps_its_indent():
+    from icm.render.layout import KV, F
+    from icm.render.to_html import _kv_cell
+
+    assert 'style="padding-left:2ch"' in _kv_cell(KV("Total", [F("claimed_amount", "$1.00")], indent="  "), "form")
+    assert "style=" not in _kv_cell(KV("Total", [F("claimed_amount", "$1.00")]), "form")

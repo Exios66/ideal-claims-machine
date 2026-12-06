@@ -197,7 +197,7 @@ def test_hub_export_layout(cfg, tmp_path):
     for rel in files:
         assert (tmp_path / "hub" / rel).read_bytes() == (tmp_path / "hub2" / rel).read_bytes(), rel
     manifest = (tmp_path / "hub" / "manifest.txt").read_text()
-    for rel in files[1:]:
+    for rel in (f for f in files if f != "manifest.txt"):  # the manifest lists every shard, not itself
         assert f"  {rel}  {hashlib.sha256((tmp_path / 'hub' / rel).read_bytes()).hexdigest()}" in manifest
     truth = pq.read_table(tmp_path / "hub" / shard_path("ground_truth", "train")).to_pylist()
     assert all(r["split"] == "train" and json.loads(r["gt_fields"])["gt_presence"] for r in truth)
