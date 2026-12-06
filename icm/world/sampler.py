@@ -86,7 +86,7 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
     attachments = build_attachments(rng, line, peril)
     report_number = assign_report_number(rng, attachments, date_of_loss)
 
-    return Claim(
+    claim = Claim(
         claim_id=f"ICM-{index:06d}", index=index, claim_number=claim_number, lob=lob, policy=policy,
         insured=insured, claimant=claimant, claimant_relationship="third_party" if line.third_party else "insured",
         adjuster=_person(rng),
@@ -97,6 +97,22 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
         # Drawn last, so adding a detail never changes the claims an existing config produces.
         details=sample_details(rng, lob, date_of_loss),
     )
+    # After the details, for the same reason: optional documents add to a claim, never alter it.
+    claim.attachments += sample_optional(rng, lob, peril.key)
+    return claim
+
+
+def optional_kinds(lob: str, peril: str) -> list[tuple[str, float]]:
+    return [(kind, chance) for kind, chance, perils in ref.OPTIONAL_DOCUMENTS.get(lob, ())
+            if perils is None or peril in perils]
+
+
+def sample_optional(rng: random.Random, lob: str, peril: str) -> list[Attachment]:
+    """Supporting documents the claimant chose to send. One draw per line option, in a fixed order,
+    so the peril never shifts a later draw."""
+    allowed = dict(optional_kinds(lob, peril))
+    drawn = [(kind, rng.random() < chance) for kind, chance, _ in ref.OPTIONAL_DOCUMENTS.get(lob, ())]
+    return [Attachment(kind=kind, required=False) for kind, sent in drawn if sent and kind in allowed]
 
 
 def sample_details(rng: random.Random, lob: str, date_of_loss: date) -> dict[str, str]:

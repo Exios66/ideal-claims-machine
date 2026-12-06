@@ -11,7 +11,7 @@ from icm.rules.engine import FRAUD_REFER_THRESHOLD, decide, fraud_score
 from icm.rules.rederive import rederive
 from icm.scenarios import defects
 from icm.world import reference as ref
-from icm.world.sampler import MAX_CLAIMS, sample_claim
+from icm.world.sampler import MAX_CLAIMS, optional_kinds, sample_claim
 
 from .conftest import AS_OF, LOBS
 
@@ -110,7 +110,11 @@ def test_an_excluded_peril_brings_its_own_documents():
         defects.inject(claim, "excluded_peril", substream(4, "defect", index))
         line = ref.LINES[claim.lob]
         peril = line.peril(claim.loss.peril)
-        assert [a.kind for a in claim.attachments] == list(dict.fromkeys((*line.base_documents, *peril.extra_documents)))
+        required = [a.kind for a in claim.attachments if a.required]
+        assert required == list(dict.fromkeys((*line.base_documents, *peril.extra_documents)))
+        # optional documents the claimant sent stay only if they belong to the new peril
+        allowed = {k for k, _ in optional_kinds(claim.lob, peril.key)}
+        assert all(a.kind in allowed for a in claim.attachments if not a.required)
         has_report = any(a.kind in ("police_report", "fire_report") for a in claim.attachments)
         assert (claim.loss.authority_report_number is not None) == has_report
 

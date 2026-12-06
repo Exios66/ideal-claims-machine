@@ -66,6 +66,30 @@ ATTACHMENT_LABELS = {
     "death_certificate": "Certified death certificate",
     "beneficiary_form": "Beneficiary designation",
     "travel_itinerary": "Travel itinerary",
+    # Optional supporting documents (phase 5): sent with some claims, never required.
+    "declarations_page": "Policy declarations page",
+    "recorded_statement": "Recorded statement transcript",
+    "sworn_proof_of_loss": "Sworn statement in proof of loss",
+    "attorney_letter": "Attorney letter of representation",
+    "physician_report": "Physician's report",
+    "summons_complaint": "Summons and complaint",
+}
+
+#: Injury perils: a physician reports on them.
+INJURY_PERILS = frozenset({"premises_injury", "products_injury", "employee_injury"})
+
+#: Per line: optional supporting documents a claimant may send, with the chance of each and
+#: the perils it belongs to (None: any peril of the line). Never required, so the rules never
+#: read them; the claim form lists them like any other document sent.
+OPTIONAL_DOCUMENTS: dict[str, tuple[tuple[str, float, frozenset[str] | None], ...]] = {
+    "auto": (("declarations_page", 0.3, None), ("recorded_statement", 0.3, None)),
+    "property": (("declarations_page", 0.3, None), ("sworn_proof_of_loss", 0.35, None)),
+    "liability": (("recorded_statement", 0.35, None), ("attorney_letter", 0.35, INJURY_PERILS),
+                  ("physician_report", 0.35, INJURY_PERILS), ("summons_complaint", 0.15, INJURY_PERILS),
+                  ("demand_letter", 0.3, None)),
+    "workers_comp": (("physician_report", 0.5, None),),
+    "life": (("declarations_page", 0.3, None),),
+    "travel": (("declarations_page", 0.3, None),),
 }
 
 #: Line items a medical provider bills for; an itemised medical bill lists these.
@@ -89,6 +113,9 @@ JOB_TITLES = ("Warehouse associate", "Line cook", "Delivery driver", "Machine op
               "Maintenance technician", "Home health aide", "Carpenter")
 BODY_PARTS = ("lower back", "right shoulder", "left knee", "right wrist", "left hand", "neck")
 RELATIONSHIPS = ("spouse", "child", "sibling", "parent", "domestic partner")
+LAW_FIRMS = ("Halvorsen & Pike LLP", "Ostrowski Abernathy Law Group", "Calloway Brandt PC",
+             "Merriwether Lane Injury Law", "Dunleavy & Ruiz Attorneys")
+NOTARY_TITLES = ("Notary Public", "Notary Public, commission on file")
 VENDORS = ("Blue Heron Travel Outfitters", "Gatewood Air", "Harborview Suites", "Meridian Rail Tours",
            "Cobblestone Luggage Co.")
 
