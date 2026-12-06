@@ -465,6 +465,8 @@ def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[s
             findings.append(where + f"disposition {row['disposition']!r}, the file defect calls for {want!r}")
         flag = (dfe_spec.CONFLICT_FLAGS.get(file_defect.get("field", "")) if defect == "conflict"
                 else defect if defect in ("stray", "duplicate") else None)
+        if defect == "conflict" and flag is None:
+            findings.append(where + f"the conflict on {file_defect.get('field')!r} has no forensic flag")
         if flag is not None and flag not in row["flags"]:
             findings.append(where + f"the {defect} file defect calls for flag {flag!r}")
     bundle_docs: dict[str, set[str]] = {}
