@@ -34,10 +34,15 @@ def audit(dataset_dir: str | Path) -> list[str]:
         if hashlib.sha256((root / name).read_bytes()).hexdigest() != info["sha256"]:
             findings.append(f"{name}: sha256 differs from the manifest")
 
-    default = {r["filename"]: r for r in _read(root / "default.jsonl")}
+    default_rows = _read(root / "default.jsonl")
+    default = {r["filename"]: r for r in default_rows}
     truth = _read(root / "ground_truth.jsonl")
-    if len(default) != len(truth) or len({r["filename"] for r in truth}) != len(truth):
-        findings.append("filenames are not unique or the two row sets differ in size")
+    if len(default) != len(default_rows):
+        findings.append("default.jsonl repeats a filename")
+    if len({r["filename"] for r in truth}) != len(truth):
+        findings.append("ground_truth.jsonl repeats a filename")
+    if set(default) != {r["filename"] for r in truth}:
+        findings.append("default.jsonl and ground_truth.jsonl do not hold the same documents")
 
     by_matter: dict[str, list[dict[str, Any]]] = {}
     for row in truth:
@@ -78,11 +83,19 @@ def audit(dataset_dir: str | Path) -> list[str]:
                 continue
             if kind in VERBATIM_TYPES and str(value) not in text:
                 findings.append(where + f"{field} value {value!r} is not in the text verbatim")
-            if kind == "money" and mailroom_money(float(value)) not in text:
-                findings.append(where + f"{field} amount {value} is not printed in the text")
+            if kind == "money":
+                try:
+                    amount = float(value)
+                except (TypeError, ValueError):
+                    findings.append(where + f"{field} value {value!r} is not an amount")
+                else:
+                    if mailroom_money(amount) not in text:
+                        findings.append(where + f"{field} amount {value} is not printed in the text")
             if field in ("damages_description", "denial_reasons", "supporting_documents"):
                 for piece in value if isinstance(value, list) else [value]:
-                    if piece not in text:
+                    if not isinstance(piece, str):
+                        findings.append(where + f"{field} entry {piece!r} is not text")
+                    elif piece not in text:
                         findings.append(where + f"{field} entry {piece[:40]!r} is not in the text verbatim")
         by_matter.setdefault(row["matter_id"], []).append(row)
 
@@ -96,7 +109,8 @@ def audit(dataset_dir: str | Path) -> list[str]:
     for line in _read(root / "claims.jsonl"):
         again = rederive(line["claim"])
         decision = line["decision"]
-        if (again["determination"], again["reasons"]) != (decision["determination"], sorted(decision["reasons"])):
+        if (again["determination"], again["reasons"], again["payable_cents"]) != (
+                decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
             findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
     return findings
 

@@ -13,31 +13,37 @@ from typing import Callable
 
 from ..schema.world import Claim, Defect, LineItem
 from ..world import reference as ref
-from ..world.sampler import build_items
+from ..world.sampler import assign_report_number, build_attachments, build_items
 
 Injector = Callable[[Claim, random.Random], tuple[list[str], str]]
 
 
-def _shift_policy(claim: Claim, effective) -> None:
+POLICY_PERIOD = ["policy.effective", "policy.expiration"]
+
+
+def _shift_policy(claim: Claim, effective) -> list[str]:
+    """Move the policy period; returns the paths it changed, for the defect record."""
     claim.policy.effective = effective
     claim.policy.expiration = effective + timedelta(days=365)
+    return list(POLICY_PERIOD)
 
 
-def _not_a_new_policy(claim: Claim) -> None:
+def _not_a_new_policy(claim: Claim) -> list[str]:
     """Keep an amount defect from also tripping the investigation referral."""
     if (claim.loss.date_of_loss - claim.policy.effective).days <= 30:
-        _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=40))
+        return _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=40))
+    return []
 
 
 def loss_before_inception(claim: Claim, rng: random.Random):
-    _shift_policy(claim, claim.loss.date_of_loss + timedelta(days=rng.randint(1, 30)))
-    return ["policy.effective", "policy.expiration"], "Policy period moved to start after the date of loss."
+    touched = _shift_policy(claim, claim.loss.date_of_loss + timedelta(days=rng.randint(1, 30)))
+    return touched, "Policy period moved to start after the date of loss."
 
 
 def loss_after_expiration(claim: Claim, rng: random.Random):
     expiration = claim.loss.date_of_loss - timedelta(days=rng.randint(1, 30))
-    _shift_policy(claim, expiration - timedelta(days=365))
-    return ["policy.effective", "policy.expiration"], "Policy period moved to end before the date of loss."
+    touched = _shift_policy(claim, expiration - timedelta(days=365))
+    return touched, "Policy period moved to end before the date of loss."
 
 
 def policy_cancelled_before_loss(claim: Claim, rng: random.Random):
@@ -60,15 +66,20 @@ def excluded_peril(claim: Claim, rng: random.Random):
     claim.loss.peril = peril.key
     claim.loss.description = rng.choice(peril.descriptions)
     claim.line_items = build_items(rng, peril, cov.limit_cents, cov.deductible_cents)
-    return ["loss.peril", "loss.description", "line_items"], f"Cause of loss changed to an excluded peril ({peril.key})."
+    # The documents a loss needs follow its peril: rebuild them, and the authority report number.
+    claim.attachments = build_attachments(rng, line, peril)
+    claim.loss.authority_report_number = assign_report_number(rng, claim.attachments, claim.loss.date_of_loss)
+    touched = ["loss.peril", "loss.description", "line_items", "attachments", "loss.authority_report_number"]
+    return touched, f"Cause of loss changed to an excluded peril ({peril.key})."
 
 
 def late_notice(claim: Claim, rng: random.Random):
     delay = claim.policy.notice_limit_days + rng.randint(1, 60)
     claim.loss.date_of_loss = claim.date_filed - timedelta(days=delay)
+    touched = ["loss.date_of_loss"]
     if claim.loss.date_of_loss - timedelta(days=40) < claim.policy.effective:
-        _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=40))
-    return ["loss.date_of_loss"], f"Loss reported {delay} days after it occurred."
+        touched += _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=40))
+    return touched, f"Loss reported {delay} days after it occurred."
 
 
 def missing_required_document(claim: Claim, rng: random.Random):
@@ -79,8 +90,8 @@ def missing_required_document(claim: Claim, rng: random.Random):
 
 def fraud_indicators(claim: Claim, rng: random.Random):
     claim.prior_claims_12m = rng.randint(3, 5)
-    _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=rng.randint(1, 30)))
-    return ["prior_claims_12m", "policy.effective"], "Repeat claimant with a loss shortly after policy inception."
+    touched = _shift_policy(claim, claim.loss.date_of_loss - timedelta(days=rng.randint(1, 30)))
+    return ["prior_claims_12m", *touched], "Repeat claimant with a loss shortly after policy inception."
 
 
 def over_limit(claim: Claim, rng: random.Random):
@@ -89,16 +100,14 @@ def over_limit(claim: Claim, rng: random.Random):
     for item in claim.line_items:
         item.amount_cents = item.amount_cents * target // total
     claim.line_items[0].amount_cents += target - claim.claimed_cents
-    _not_a_new_policy(claim)
-    return ["line_items"], "Claimed amount raised above the policy limit."
+    return ["line_items", *_not_a_new_policy(claim)], "Claimed amount raised above the policy limit."
 
 
 def item_not_covered(claim: Claim, rng: random.Random):
     line = ref.LINES[claim.lob]
     amount = rng.randint(15000, max(20000, claim.claimed_cents // 4))
     claim.line_items.append(LineItem(description=rng.choice(line.non_covered_items), amount_cents=amount, covered=False))
-    _not_a_new_policy(claim)
-    return ["line_items"], "A claimed item is not covered by the policy."
+    return ["line_items", *_not_a_new_policy(claim)], "A claimed item is not covered by the policy."
 
 
 def below_deductible(claim: Claim, rng: random.Random):

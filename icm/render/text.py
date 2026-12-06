@@ -115,7 +115,8 @@ def loss_notice(claim: Claim) -> DocumentLabel:
     values = _common_values(claim) | {
         "date_filed": claim.date_filed.isoformat(),
         "damages_description": claim.loss.description,
-        "coverage_determination": "pending",
+        # A notice of loss states no determination, so it carries none: the label is what the
+        # document says, not the claim's state when it was filed.
         "supporting_documents": documents,
         "intent": "claim_filing",
         "subject_matter": f"Notice of a {peril.label.lower()} loss under {line.title.lower()} policy {claim.policy.number}.",
