@@ -22,7 +22,7 @@ icm = "icm.cli:main"
 include = ["icm*"]
 
 [tool.setuptools.package-data]
-icm = ["render/fonts/*", "render/assets/*"]
+icm = ["render/fonts/*", "render/assets/*", "gallery/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

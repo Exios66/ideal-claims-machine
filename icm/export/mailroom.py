@@ -187,7 +187,7 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
         (out / pdf_path).write_bytes(pdf)
         record: dict[str, Any] = {
             "document_id": gt["document_id"], "filename": gt["filename"], "matter_id": gt["matter_id"],
-            "doc_kind": doc.doc_kind, "group_role": gt["group_role"],
+            "doc_kind": doc.doc_kind, "group_role": gt["group_role"], "title": doc.title or doc.doc_kind,
             "skin": {k: getattr(skin, k) for k in skin.__dataclass_fields__},
             "pdf": {"path": pdf_path.as_posix(), "sha256": _sha(pdf)}, "pages": [],
         }
