@@ -13,13 +13,13 @@ The full design and build plan is in
 
 ## Status
 
-Phases 0–3 of the plan are built (phase 3 except the health lines), and phase 4 has begun with
-the text grades:
+Phases 0–3 of the plan are built (phase 3 except the health lines), and phase 4 has its text
+and scan grades:
 
 | Built | Not yet built |
 |---|---|
 | Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
-| The mailroom's 17-field claim schema, checked against mailroom-dojo | Content and fill noise, scanned-image grades Q2–Q5 with OCR text (phase 4) |
+| The mailroom's 17-field claim schema, checked against mailroom-dojo | Content and fill noise: misstated and ambiguous values, handwriting, stamps (phase 4) |
 | Claim worlds for auto, property, liability, workers' comp, life and travel | The full attachment library and cross-document defects (phase 5) |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
@@ -28,6 +28,7 @@ the text grades:
 | Coverage per axis, with required values that fail a run when empty | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
+| Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
 
 ## Quick start
 
@@ -139,6 +140,27 @@ the edit parameters, the field statuses and its completeness and extractability 
 (`extended.jsonl`, `text_noise`). Text grades apply to the text rendition only; PDFs and page
 images are rendered at T0.
 
+## Scan grades
+
+`image_grade` (or `--image-grade`, with renditions `text,pdf,png`) ships each page as a scan and
+makes `doc_text` what OCR actually reads from it (the `tesseract` binary, version recorded in
+the manifest):
+
+| Grade | Pages look like |
+|---|---|
+| Q1 | born-digital (the default; the text is the clean text) |
+| Q2 | a clean 300 dpi office scan: slight tilt, paper tone, sensor noise |
+| Q3 | a mailroom scan at 200 dpi: skew, light blur, speckle |
+| Q4 | a fax: bilevel, about 200 dpi (half that vertically in standard mode), streaks |
+| Q5 | a phone photo: tilt, uneven light, blur, heavy compression |
+
+The PDF is still the born-digital document (its `renditions.jsonl` record keeps the clean text it
+states); the page images under `pages/<doc>/<grade>/` are the scans. Labels follow the OCR text
+by aligning it with the clean text and are graded as for text grades; a value OCR read in another
+column is found where it is. A page OCR cannot read at all routes its document to review as an
+`empty_document`. OCR reads a twin of each page with the marking band blanked, degraded with the
+same draws, so the band never becomes text.
+
 ## Config
 
 ```yaml
@@ -151,6 +173,7 @@ defect_rate: 0.6          # share of claims given one defect
 defect_weights: {}        # e.g. {late_notice: 3, over_limit: 1}; empty = all kinds equally
 renditions: [text]        # add pdf and png for rendered documents
 text_grade: T0            # T1-T4 degrade the text (text rendition only)
+image_grade: Q1           # Q2-Q5 scan the pages and OCR them (renditions text, pdf, png)
 require_coverage: {}      # e.g. {intent: [loss_report], line: [life]}; the run fails if one is missing
 ```
 
@@ -170,6 +193,10 @@ Defect kinds: `loss_before_inception`, `loss_after_expiration`,
 agreement of the two derivations over 10,000 claims, byte-for-byte determinism, the export
 contract, the packet planner's rules and the labels on every document kind, coverage, and (with
 the `render` extra) the PDF and page-image renditions.
+
+This repository does not use GitHub Actions. `scripts/check.sh` runs the full verification
+locally: the test suite, then the smoke, phase 3, text-grade, rendered-sample and scanned-grade
+sets, each generated twice, diffed for byte-identical output and audited.
 
 ### Checked against mailroom-dojo
 
