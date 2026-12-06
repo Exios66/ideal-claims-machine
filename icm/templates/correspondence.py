@@ -4,6 +4,7 @@ carrier's reservation of rights."""
 from __future__ import annotations
 
 from ..render.layout import Doc, F, bullet
+from .core import _letter_to
 from ..render.text import _common_values, label_document, money
 from ..schema.labels import DocumentLabel
 from ..schema.world import Claim
@@ -70,8 +71,9 @@ def reservation_of_rights(claim: Claim) -> tuple[Doc, DocumentLabel]:
     d.line("Special Investigations Unit", role="letterhead_sub")
     d.blank()
     d.line(f"Date: {claim.decision_date.isoformat()}", role="dateline")
-    d.line(claim.insured.name, role="address")
-    d.line(claim.insured.address, role="address")
+    addressee = _letter_to(claim)
+    d.line(addressee.name, role="address")
+    d.line(addressee.address, role="address")
     d.blank()
     d.line("RE: RESERVATION OF RIGHTS", role="title")
     d.kv("Claim Number", F("claim_number", claim.claim_number))
@@ -80,13 +82,13 @@ def reservation_of_rights(claim: Claim) -> tuple[Doc, DocumentLabel]:
     d.kv("Date of Loss", F("date_of_loss", claim.loss.date_of_loss.isoformat()))
     d.kv("Date Reported", F("date_filed", claim.date_filed.isoformat()))
     d.blank()
-    d.line(f"Dear {claim.insured.name},", role="salutation")
+    d.line(f"Dear {addressee.name},", role="salutation")
     d.blank()
     d.line(f"We are investigating the {line_.title.lower()} claim reported for the following loss:")
     d.line(F("damages_description", claim.loss.description), role="quote")
     d.blank()
     d.kv("Amount Claimed", F("claimed_amount", money(claim.claimed_cents)))
-    d.kv("Coverage Determination", F("coverage_determination", "Pending"), hint="total")
+    d.kv("Coverage Determination", F("coverage_determination", "Pending"), hint="total", field="claim_checklist")
     d.blank()
     ror = "Reservation Of Rights: our investigation continues under a full reservation of rights"
     d.line([F("claim_checklist", ror), "."])

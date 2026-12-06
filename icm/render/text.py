@@ -43,6 +43,16 @@ class TextBuilder:
         self.printed.setdefault(name, []).append(text)
         return self.add(text)
 
+    @property
+    def length(self) -> int:
+        return self._length
+
+    def span_from(self, name: str, start: int) -> "TextBuilder":
+        """Record everything appended since ``start`` as a printed occurrence of field ``name``."""
+        self.spans.setdefault(name, []).append((start, self._length))
+        self.printed.setdefault(name, []).append(self.text()[start:])
+        return self
+
     def line(self, text: str = "") -> "TextBuilder":
         return self.add(text + "\n")
 
