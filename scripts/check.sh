@@ -52,6 +52,12 @@ icm export-hub "$out/sets-a" --bundles --out "$out/sets-hub" >/dev/null
 test -s "$out/sets-hub/splits/icm-v1/assignments.jsonl"
 icm coverage "$out/sets-a" --floor 1 >/dev/null
 
+echo "== the other bin (invoices, junk mail, hard positives, boundary pairs): deterministic, conform, primer"
+twice otherbin --config configs/other-bin.yaml
+icm export-hub "$out/otherbin-a" --out "$out/otherbin-hub" >/dev/null
+icm primer "$out/otherbin-a" --out "$out/primer" >/dev/null
+twice otherbin-t3 --config configs/other-bin.yaml --text-grade T3
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null

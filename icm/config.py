@@ -15,6 +15,40 @@ from .world.reference import LINES
 from .world.sampler import MAX_CLAIMS
 
 
+#: The ``other`` bin's default mix: invoices the largest share (scope doc, stack 12).
+DEFAULT_OTHER_KINDS = {"invoice": 6.0, "receipt": 1.5, "account_statement": 1.5, "purchase_order": 1.0,
+                       "shipping_notice": 1.0, "marketing": 1.5, "newsletter": 1.0, "spam": 1.5, "phishing": 1.0,
+                       "blank_or_illegible": 0.5, "personal": 0.5, "other": 0.5}
+
+
+class OtherMailConfig(BaseModel):
+    """The ``other`` bin: mail that fits no named class (``icm.mail.other``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: How many ``other`` matters to write beside the claims.
+    n_matters: int = Field(default=0, ge=0, le=MAX_CLAIMS)
+    #: Relative share of each kind (``icm.classes.registry.OTHER_KINDS``); a kind left out is never drawn.
+    kind_weights: dict[str, float] = dict(DEFAULT_OTHER_KINDS)
+    #: Share of matters that are must-not-be-other hard positives (a terse claim note, an email
+    #: quoting an invoice): named-class documents a weak classifier sends to ``other``.
+    hard_positive_rate: float = Field(default=0.2, ge=0, le=1)
+    #: Share of invoices that arrive with their dunning letter (a boundary pair).
+    pair_rate: float = Field(default=0.35, ge=0, le=1)
+
+    @field_validator("kind_weights")
+    @classmethod
+    def _kinds(cls, v: dict[str, float]) -> dict[str, float]:
+        from .classes.registry import OTHER_KINDS
+
+        unknown = sorted(set(v) - set(OTHER_KINDS))
+        if unknown:
+            raise ValueError(f"unknown other kinds {unknown}; known: {list(OTHER_KINDS)}")
+        if any(not math.isfinite(w) or w < 0 for w in v.values()) or not sum(v.values()) > 0:
+            raise ValueError("kind weights must be finite, not negative, with a positive total")
+        return {k: w for k, w in sorted(v.items()) if w > 0}
+
+
 class GenConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -62,6 +96,8 @@ class GenConfig(BaseModel):
     #: held-out set and writes ``splits/<split_id>/`` in mailroom-dojo's format. Unset, the Hub
     #: split follows the mailroom rule and no set is assigned.
     splits: SplitConfig | None = None
+    #: Non-claim mail for the ``other`` bin, beside the claims (``icm.mail.other``).
+    other_mail: OtherMailConfig | None = None
 
     @field_validator("lob_weights")
     @classmethod

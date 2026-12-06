@@ -347,9 +347,10 @@ def _relabel_field(name: str, label: FieldLabel, clean: str, d: Degraded) -> Fie
                           spans=[sp for _, _, sp in keep], as_printed=[d.text[sp[0]:sp[1]] for _, _, sp in keep],
                           canonical=[c for c, _, _ in keep])
 
-    unreadable = FieldLabel(value=[] if name in contract.LIST_FIELDS else None, presence="pending_annotation",
-                            status="unreadable")
-    if name in contract.LIST_FIELDS:
+    # A list field (any class) holds a list, empty or not; the claim schema's are contract.LIST_FIELDS.
+    listed = isinstance(label.value, list)
+    unreadable = FieldLabel(value=[] if listed else None, presence="pending_annotation", status="unreadable")
+    if listed:
         printed_entries = {c for c, _, _ in graded}
         alive = {c for c, _, _ in live}
         value = [v for v in label.value if v not in printed_entries or v in alive]

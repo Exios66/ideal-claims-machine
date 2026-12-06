@@ -1,4 +1,5 @@
-"""Command line: ``icm generate``, ``icm audit``, ``icm coverage``, ``icm gallery`` and ``icm export-hub``."""
+"""Command line: ``icm generate``, ``icm audit``, ``icm coverage``, ``icm primer``, ``icm gallery`` and
+``icm export-hub``."""
 
 from __future__ import annotations
 
@@ -41,6 +42,10 @@ def main(argv: list[str] | None = None) -> int:
     cov.add_argument("--baseline", help="a dojo split's assignments.jsonl, e.g. splits/runbook-v2/assignments.jsonl")
     cov.add_argument("--floor", type=int, default=0, help="least documents per class/subclass cell in each set")
     cov.add_argument("--max-dominant", type=float, help="most share one value of a label field may hold")
+    pri = sub.add_parser("primer", help="write the other-bin and attachment templates catalog and primer")
+    pri.add_argument("dataset", help="dataset directory (examples come from its dev set)")
+    pri.add_argument("--out", required=True, help="directory for other-templates.json, attachment-templates.json and the primer")
+    gen.add_argument("--other-mail", type=int, help="override other_mail.n_matters: documents for the other bin")
     args = parser.parse_args(argv)
 
     if args.command == "generate":
@@ -53,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
                                          ("fill_noise_rate", args.fill_noise_rate),
                                          ("file_defect_rate", args.file_defect_rate))
                      if v is not None}
+        if args.other_mail is not None:
+            overrides["other_mail"] = {**(cfg.other_mail.model_dump() if cfg.other_mail else {}), "n_matters": args.other_mail}
         cfg = GenConfig.model_validate({**cfg.model_dump(), **overrides})
         manifest = write_dataset(cfg, args.out)
         print(json.dumps({"out": args.out, "files": {k: v["rows"] for k, v in manifest["files"].items()},
@@ -69,6 +76,12 @@ def main(argv: list[str] | None = None) -> int:
         from .export.hub import export_hub
 
         print(json.dumps(export_hub(args.dataset, args.out, bundles=args.bundles), indent=2))
+        return 0
+
+    if args.command == "primer":
+        from .primer import build_primer
+
+        print(json.dumps(build_primer(args.dataset, args.out), indent=2))
         return 0
 
     if args.command == "coverage":
