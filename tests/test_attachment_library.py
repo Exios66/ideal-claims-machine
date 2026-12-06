@@ -96,3 +96,14 @@ def test_every_attachment_is_part_of_the_submission():
     from icm.export.bundles import SUBMISSION_ROLES
 
     assert set(library.ALL) <= SUBMISSION_ROLES
+
+
+def test_a_statement_with_no_treatment_charges_owes_nothing(claims):
+    """With no treatment claimed, the bill is addressed to the insurer and must not send it elsewhere."""
+    bills = [d for g in claims for d in g.documents if d.doc_kind == "medical_bill"]
+    empty = [d for d in bills if "Total Charges: $0.00" in d.doc_text]
+    assert empty and len(empty) < len(bills)
+    for doc in empty:
+        assert "Bill To:" in doc.doc_text
+        assert "Billed to" not in doc.doc_text
+        assert "no charge" in doc.doc_text
