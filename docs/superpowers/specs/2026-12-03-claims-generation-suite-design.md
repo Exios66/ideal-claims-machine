@@ -1,6 +1,7 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review, revision 6 · 2026-12-03 · phases 0–2 built
+**Status:** draft for review, revision 6 · 2026-12-03 · phases 0–2 built; phase 3 built except health
+(stack 4: `docs/superpowers/plans/2026-12-06-stack-04-claim-files.md`)
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
 `Exios66/local-mailroom-sandbox` @ `efb11c5` (pipeline `llm-mailroom` 0.9.3 and scorer
 `llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`

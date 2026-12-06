@@ -25,7 +25,10 @@ def _browser_available() -> bool:
 
 pytestmark = pytest.mark.skipif(not _browser_available(), reason="no Chromium for Playwright")
 
-CFG = GenConfig(n_claims=8, seed=11, defect_rate=0.7, renditions=["text", "pdf", "png"])
+from .conftest import LOBS
+
+CFG = GenConfig(n_claims=10, seed=11, defect_rate=0.7, renditions=["text", "pdf", "png"],
+                lob_weights={lob: 1.0 for lob in LOBS})
 
 
 @pytest.fixture(scope="module")
