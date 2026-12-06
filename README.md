@@ -51,6 +51,7 @@ always produces the same bytes, and claim number 17 is the same claim in a run o
 | `defects.jsonl` | Every injected defect and the outcome it must produce |
 | `manifest.json` | Config, versions, file hashes, split counts, label completeness, coverage per axis |
 | `renditions.jsonl`, `pdf/`, `pages/` | With `renditions: [text, pdf, png]`: each document's PDF and page images, with hashes |
+| `bundles_default.jsonl`, `bundles_ground_truth.jsonl`, `bundles.jsonl`, `claim_files/` | Claim packages: all of a claim's documents as one input (below) |
 
 ## Claim files
 
@@ -68,6 +69,33 @@ Each claim is a file of related documents sharing a `matter_id`, in the order th
 Every document is labelled with only what it prints. An attachment never labels the policy
 number or an amount claimed (an estimate states costs, not a claim); only letters label a
 determination. Documents that speak for the claim value all seven core v4 fields.
+
+### Claim packages
+
+A claim also arrives as a package: several forms in one envelope, upload or PDF. Each claim is
+written twice more, as packages a pipeline reads at once:
+
+| Package | Holds | `intent` |
+|---|---|---|
+| `claim_submission` | what the claimant sends: cover letter, claim form, attachments received | `claim_filing` |
+| `claim_file` | the whole file, carrier documents included | `coverage_determination` |
+
+- **Text:** a package's `doc_text` is the full text of every document in it, in arrival order,
+  separated by a page break (`\f`).
+- **Labels:** its 17 labels are the claim's fields as the package states them, merged from its
+  documents. The claim's fields come from the first document that states them; the determination
+  and reasons are the latest; lists are unioned. Every value is printed verbatim in the package
+  text, at the span its label records.
+- **Files:** `bundles_default.jsonl` and `bundles_ground_truth.jsonl` hold the packages in the
+  mailroom row format. `bundles.jsonl` records each document's offsets and pages. With PDFs,
+  `claim_files/<package>.pdf` is the documents' PDFs in order.
+- **Hub:** `icm export-hub --bundles` writes the packages as their own Hub layout for dojo.
+- **Config:** `bundles: [claim_submission, claim_file]` is the default; `[]` turns packages off.
+
+A claim's documents and packages all sit in one split. The mailroom rule
+(`md5(filename) % 10`) still decides each file's split, and filenames carry a short suffix where
+needed so that every file of a matter lands in the matter's split. A package repeats its
+documents' text, so a claim split across train and test would leak.
 
 ## Renditions and the gallery
 

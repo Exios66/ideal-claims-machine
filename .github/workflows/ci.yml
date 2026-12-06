@@ -55,6 +55,7 @@ jobs:
           icm generate --config configs/phase3.yaml --out out/p3-b
           diff -r out/p3-a out/p3-b
           icm audit out/p3-a
+          icm export-hub out/p3-a --bundles --out out/p3-hub-packages
 
   render:
     # PDF and page-image renditions: one Python version, Chromium pinned by the render extra.
