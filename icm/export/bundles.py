@@ -23,7 +23,7 @@ from typing import Any
 
 from ..schema import contract
 from ..schema.labels import DocumentLabel, FieldLabel
-from ..templates.attachments import TEMPLATES as ATTACHMENT_TEMPLATES
+from ..templates.library import ALL as ATTACHMENT_TEMPLATES
 
 #: Between two documents of a bundle: a page break.
 SEPARATOR = "\f"

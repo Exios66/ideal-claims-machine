@@ -14,7 +14,7 @@ from ..render.layout import Doc
 from ..rules.engine import Decision
 from ..schema.labels import DocumentLabel
 from ..schema.world import Claim
-from ..templates import attachments, core, correspondence, forms, reports
+from ..templates import core, correspondence, forms, library, reports
 
 #: Chance that a claimant sends a cover letter with the claim.
 COVER_LETTER_RATE = 0.5
@@ -46,7 +46,7 @@ def plan_claim_file(claim: Claim, decision: Decision, rng: random.Random) -> lis
         documents.append(correspondence.cover_letter(claim))
     documents.append(CLAIM_FORMS.get(claim.lob, core.loss_notice)(claim))
     for attachment in claim.attachments:
-        template = attachments.TEMPLATES.get(attachment.kind)
+        template = library.ALL.get(attachment.kind)
         if attachment.received and template is not None:
             rendered = template(claim, attachment)
             if rendered is not None:
