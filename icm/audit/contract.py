@@ -134,9 +134,8 @@ def mailroom_money(amount: float) -> str:
 
 def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str]:
     """PDF and page-image checks: files match their hashes, the PDF states exactly the words of
-    ``doc_text``, uses only the vendored fonts, carries the marking band and provenance."""
-    from collections import Counter
-
+    ``doc_text`` in the same order, uses only the vendored fonts, carries the marking band and
+    provenance."""
     from pypdf import PdfReader
 
     from ..render.to_pdf import PROVENANCE_SUBJECT, VENDORED_FONT_NAMES, pdf_text
@@ -151,9 +150,12 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
             if hashlib.sha256((root / page["path"]).read_bytes()).hexdigest() != page["sha256"]:
                 findings.append(where + f"{page['path']} sha256 differs from renditions.jsonl")
         text = default.get(record["filename"], {}).get("doc_text", "")
-        printed = Counter(" ".join(pdf_text(data)).split())
-        if printed != Counter(text.split()):
-            findings.append(where + "pdf text does not state exactly the words of doc_text")
+        # Compared as a sequence, not a bag of words: a PDF whose sentences or fields are
+        # rearranged says something else, even though every word is still there.
+        printed, expected = " ".join(pdf_text(data)).split(), text.split()
+        if printed != expected:
+            at = next((i for i, (p, e) in enumerate(zip(printed, expected)) if p != e), min(len(printed), len(expected)))
+            findings.append(where + f"pdf text does not state exactly the words of doc_text in order (first difference at word {at})")
         reader = PdfReader(io.BytesIO(data))
         if (reader.metadata or {}).get("/Subject") != PROVENANCE_SUBJECT:
             findings.append(where + "pdf lacks the synthetic provenance subject")
