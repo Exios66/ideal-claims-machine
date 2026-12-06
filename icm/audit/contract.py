@@ -214,12 +214,24 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]], clean: dict
         findings.append(f"renditions.jsonl has no record for {len(unrendered)} document(s), e.g. {unrendered[0]}")
     for record in records:
         where = f"{record['filename']}: "
-        data = (root / record["pdf"]["path"]).read_bytes()
+        pdf_path = root / record["pdf"]["path"]
+        if not pdf_path.is_file():
+            findings.append(where + "pdf is missing")
+            continue
+        data = pdf_path.read_bytes()
         if hashlib.sha256(data).hexdigest() != record["pdf"]["sha256"]:
             findings.append(where + "pdf sha256 differs from renditions.jsonl")
+        missing_page = False
         for page in record["pages"]:
-            if hashlib.sha256((root / page["path"]).read_bytes()).hexdigest() != page["sha256"]:
+            page_path = root / page["path"]
+            if not page_path.is_file():
+                findings.append(where + f"{page['path']} is missing")
+                missing_page = True
+                continue
+            if hashlib.sha256(page_path.read_bytes()).hexdigest() != page["sha256"]:
                 findings.append(where + f"{page['path']} sha256 differs from renditions.jsonl")
+        if missing_page:
+            continue
         text = (clean or {}).get(record["filename"]) or default.get(record["filename"], {}).get("doc_text", "")
         if "clean_text" in record and not record["pages"]:
             findings.append(where + "a scanned grade without its page images")
