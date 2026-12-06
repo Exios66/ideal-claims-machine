@@ -48,6 +48,11 @@ def test_the_dataset_audits_clean(dataset):
     assert audit(dataset) == []
 
 
+def test_every_field_of_every_class_counts_as_decided(dataset):
+    completeness = json.loads((dataset / "manifest.json").read_text())["label_completeness"]
+    assert completeness["needs_annotation"] == 0 and "missing" not in completeness["presence_codes"]
+
+
 def test_every_kind_is_generated_and_labelled_verbatim(mail_rows, dataset):
     text = {r["filename"]: r["doc_text"] for r in _read(dataset / "default.jsonl")}
     others = [(gt, ext) for gt, ext in mail_rows if gt["expected"] == "other"]
