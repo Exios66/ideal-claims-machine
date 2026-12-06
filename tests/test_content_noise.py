@@ -159,3 +159,12 @@ def test_misstatements_look_like_slips():
 def test_rate_is_validated():
     with pytest.raises(ValidationError):
         GenConfig(content_noise_rate=1.5)
+
+
+def test_an_impossible_date_slip_stays_a_real_date(monkeypatch):
+    monkeypatch.setattr(content, "_transpose", lambda rng, text: "99-99")
+    text, stated = content._misstate("date", "2024-03-31", "2024-03-31", random.Random(0))
+    assert text == stated == "2023-03-31"
+    # 29 February cannot move to the previous year with replace(); that year is not a leap year.
+    text, stated = content._misstate("date", "2024-02-29", "2024-02-29", random.Random(0))
+    assert text == stated == "2023-02-28"
