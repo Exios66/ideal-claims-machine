@@ -6,6 +6,7 @@ Reads only the files on disk, so it checks what a consumer will actually load.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,15 @@ def audit(dataset_dir: str | Path) -> list[str]:
         except ValidationError as err:
             findings.append(where + f"labels break the extraction schema: {err.errors()[0]['msg']}")
 
+        # Label completeness: every scored field carries a decided label and every routing
+        # column is filled, so no generated document ever enters an annotation queue.
+        undecided = [f for f in contract.FIELD_TYPES if presence.get(f) not in contract.DECIDED_PRESENCE_CODES]
+        if undecided:
+            findings.append(where + f"fields without a decided label: {undecided}")
+        unrouted = [c for c in contract.ROUTING_COLUMNS if row.get(c) in (None, "")]
+        if unrouted:
+            findings.append(where + f"routing columns left empty: {unrouted}")
+
         for field, kind in contract.FIELD_TYPES.items():
             value, code = native[field], presence.get(field)
             empty = value in (None, [])
@@ -93,6 +103,9 @@ def audit(dataset_dir: str | Path) -> list[str]:
             if set(row["related_document_ids"]) != siblings or not siblings <= ids:
                 findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
 
+    if (root / "renditions.jsonl").exists():
+        findings += audit_renditions(root, default)
+
     for line in _read(root / "claims.jsonl"):
         again = rederive(line["claim"])
         decision = line["decision"]
@@ -103,3 +116,42 @@ def audit(dataset_dir: str | Path) -> list[str]:
 
 def mailroom_money(amount: float) -> str:
     return f"${amount:,.2f}"
+
+
+def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str]:
+    """PDF and page-image checks: files match their hashes, the PDF states exactly the words of
+    ``doc_text``, uses only the vendored fonts, carries the marking band and provenance."""
+    from collections import Counter
+
+    from pypdf import PdfReader
+
+    from ..render.to_pdf import PROVENANCE_SUBJECT, VENDORED_FONT_NAMES, pdf_text
+
+    findings: list[str] = []
+    for record in _read(root / "renditions.jsonl"):
+        where = f"{record['filename']}: "
+        data = (root / record["pdf"]["path"]).read_bytes()
+        if hashlib.sha256(data).hexdigest() != record["pdf"]["sha256"]:
+            findings.append(where + "pdf sha256 differs from renditions.jsonl")
+        for page in record["pages"]:
+            if hashlib.sha256((root / page["path"]).read_bytes()).hexdigest() != page["sha256"]:
+                findings.append(where + f"{page['path']} sha256 differs from renditions.jsonl")
+        text = default.get(record["filename"], {}).get("doc_text", "")
+        printed = Counter(" ".join(pdf_text(data)).split())
+        if printed != Counter(text.split()):
+            findings.append(where + "pdf text does not state exactly the words of doc_text")
+        reader = PdfReader(io.BytesIO(data))
+        if (reader.metadata or {}).get("/Subject") != PROVENANCE_SUBJECT:
+            findings.append(where + "pdf lacks the synthetic provenance subject")
+        if record["pages"] and len(record["pages"]) != len(reader.pages):
+            findings.append(where + "page image count differs from the pdf")
+        for number, page in enumerate(reader.pages, start=1):
+            fonts = page.get("/Resources", {}).get("/Font", {})
+            for ref in fonts.values():
+                font = ref.get_object()
+                name = str(font.get("/BaseFont", font.get("/Subtype", ""))).lstrip("/").split("+")[-1]
+                if name not in VENDORED_FONT_NAMES:
+                    findings.append(where + f"page {number} uses a font that is not vendored: {name}")
+            if not page.get("/Resources", {}).get("/XObject"):
+                findings.append(where + f"page {number} has no image (the synthetic marking band)")
+    return findings
