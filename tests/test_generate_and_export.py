@@ -373,3 +373,17 @@ def test_audit_reports_a_letter_with_no_claim_link(cfg, tmp_path):
 
     _edit_rows(tmp_path, "default.jsonl", corrupt)
     assert any(f.startswith(letter) and "has no claim to check against" in f for f in audit(tmp_path))
+
+
+def test_audit_reports_a_label_with_more_spans_than_printed_values(cfg, tmp_path):
+    """Spans and printed values pair one to one: a label that loses a printed value must not
+    have its unmatched span skipped by the pairing."""
+    write_dataset(cfg, tmp_path)
+    path = tmp_path / "extended.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    row = next(r for r in rows if any(label["spans"] for label in r["fields"].values()))
+    field = next(f for f, label in row["fields"].items() if label["spans"])
+    row["fields"][field]["as_printed"] = row["fields"][field]["as_printed"][:-1]
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    spans = len(row["fields"][field]["spans"])
+    assert f"{row['filename']}: {field} has {spans} spans for {spans - 1} printed values" in audit(tmp_path)
