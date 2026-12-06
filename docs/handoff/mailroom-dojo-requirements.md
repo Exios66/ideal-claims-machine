@@ -156,6 +156,31 @@ and confirm that synthetic documents add to the runbook sets (a separate stratum
 replacing real ones. `icm coverage --baseline splits/runbook-v2/assignments.jsonl` shows both side
 by side.
 
+### 9. The Digital Forensics Expert, and archive packages with nested attachments
+
+A generated claim file carries up to 20 kinds of attachment, far more than the mailroom's real
+claims. The generator proposes a new agent, `digital_forensics_expert` (DFE), and writes what it
+is expected to produce:
+
+- `dfe.jsonl`, per attachment: `attachment_kind`, `key_facts` (verbatim, each with importance and
+  the claim field it supports), `relation`, forensic `flags` and a `disposition`
+  (`keep`, `review`, `detach`, `drop_duplicate`).
+- `packages.jsonl`, per claim file: the claim form as the parent, the attachments as its nested
+  relations, the cover letter, the carrier documents and the detached strays.
+
+The asks:
+
+1. Add the agent with its first duty: triage the attachments of a claim file for the insurance
+   claims specialist, and package its output with the claim.
+2. Register the proposed `attachment/core.v1` schema (`attachment_kind` label over the 20
+   kinds, `key_facts` entity_list:free_text, `flags` entity_list, `disposition` label). Every
+   expected answer scores 1.0 under dojo's scorer with the class added, and verified precision
+   is 1.0 (`tests/test_mailroom_dojo.py::test_dfe_expectations_score_perfectly_under_dojo`).
+3. Have the archivist store the parent claim with its attachments as nested relations, in the
+   shape of `packages.jsonl`, and score package structure against it.
+4. Score rows for the DFE: attachment kind and key facts, forensic flags, disposition, package
+   structure. Its other duties (the `other` bin, idle panning) follow in the next items.
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the

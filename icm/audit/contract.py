@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from .. import splits
 from ..classes import REGISTRY
+from ..classes import attachment as dfe_spec
 from ..export import mailroom
 from ..noise.text import EMPTY_CAUSE
 from ..rules.rederive import rederive
@@ -81,6 +82,8 @@ def audit(dataset_dir: str | Path) -> list[str]:
 
     if manifest.get("config", {}).get("splits"):
         findings += audit_experiment_sets(root, manifest, truth, extended)
+    if (root / "dfe.jsonl").exists() or (root / "packages.jsonl").exists():
+        findings += audit_dfe(root, default, truth, extended, by_matter)
 
     # A scanned grade's PDF states the clean text; its doc_text is what OCR read from the scan.
     clean: dict[str, str] = {}
@@ -421,4 +424,72 @@ def audit_experiment_sets(root: Path, manifest: dict[str, Any], truth: list[dict
             findings.append(f"{row['filename']}: extended.jsonl set disagrees with the split assignments")
         if assigned and row["split"] != splits.hf_split(assigned):
             findings.append(f"{row['filename']}: Hub split {row['split']!r} does not follow set {assigned!r}")
+    return findings
+
+
+def audit_dfe(root: Path, default: dict[str, dict[str, Any]], truth: list[dict[str, Any]],
+              extended: dict[str, dict[str, Any]], by_matter: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """``dfe.jsonl`` and ``packages.jsonl``: one DFE row per attachment, every key fact verbatim at
+    its spans, closed vocabularies, flags that follow the file defect, and one package per claim
+    file that places each of its documents exactly once (the same documents as its
+    ``claim_file`` bundle)."""
+    findings: list[str] = []
+    rows = _read(root / "dfe.jsonl") if (root / "dfe.jsonl").exists() else []
+    packages = _read(root / "packages.jsonl") if (root / "packages.jsonl").exists() else []
+    if not (root / "dfe.jsonl").exists() or not (root / "packages.jsonl").exists():
+        return ["dfe.jsonl and packages.jsonl must be written together"]
+    by_name = {r["filename"]: r for r in rows}
+    if len(by_name) != len(rows):
+        findings.append("dfe.jsonl repeats a document")
+    attachments = {r["filename"] for r in truth if r["group_role"] in dfe_spec.ATTACHMENT_KINDS}
+    if set(by_name) != attachments:
+        findings.append(f"dfe.jsonl covers {len(by_name)} documents, the dataset holds {len(attachments)} attachments")
+    for name, row in by_name.items():
+        where = f"{name}: dfe "
+        text = default.get(name, {}).get("doc_text", "")
+        if row["attachment_kind"] not in dfe_spec.ATTACHMENT_KINDS:
+            findings.append(where + f"unknown attachment_kind {row['attachment_kind']!r}")
+        if not set(row["flags"]) <= set(dfe_spec.FLAGS) or row["disposition"] not in dfe_spec.DISPOSITIONS:
+            findings.append(where + "flag or disposition outside its vocabulary")
+        for fact in row["key_facts"]:
+            if fact["importance"] not in dfe_spec.IMPORTANCE or (
+                    fact["supports"] is not None and fact["supports"] not in contract.FIELD_TYPES):
+                findings.append(where + f"fact {fact['name']}: importance or supports outside its vocabulary")
+            if not fact["spans"] or len(fact["spans"]) != len(fact["as_printed"]) or any(
+                    text[s:e] != p for (s, e), p in zip(fact["spans"], fact["as_printed"])):
+                findings.append(where + f"fact {fact['name']} is not verbatim at its spans")
+        file_defect = extended.get(name, {}).get("file_defect", {})
+        defect = file_defect.get("file_defect")
+        want = {"conflict": "review", "stray": "detach", "duplicate": "drop_duplicate"}.get(defect, "keep")
+        if row["disposition"] != want:
+            findings.append(where + f"disposition {row['disposition']!r}, the file defect calls for {want!r}")
+        flag = (dfe_spec.CONFLICT_FLAGS.get(file_defect.get("field", "")) if defect == "conflict"
+                else defect if defect in ("stray", "duplicate") else None)
+        if defect == "conflict" and flag is None:
+            findings.append(where + f"the conflict on {file_defect.get('field')!r} has no forensic flag")
+        if flag is not None and flag not in row["flags"]:
+            findings.append(where + f"the {defect} file defect calls for flag {flag!r}")
+    bundle_docs: dict[str, set[str]] = {}
+    if (root / "bundles.jsonl").exists():
+        bundle_docs = {b["document_id"]: {d["document_id"] for d in b["documents"]} for b in _read(root / "bundles.jsonl")}
+    if {p["matter_id"] for p in packages} != set(by_matter) or len(packages) != len(by_matter):
+        findings.append("packages.jsonl does not hold one package per claim file")
+    roles = {r["document_id"]: r["group_role"] for r in truth}
+    for package in packages:
+        where = f"{package['matter_id']}: package "
+        placed = [package["parent"]["document_id"]] if package["parent"] else []
+        for key in ("attachments", "correspondence", "carrier_documents", "detached"):
+            placed += [m["document_id"] for m in package[key]]
+        members = {r["document_id"] for r in by_matter.get(package["matter_id"], [])}
+        if len(placed) != len(set(placed)) or set(placed) != members:
+            findings.append(where + "does not place each document of the claim file exactly once")
+        if not package["parent"] or roles.get(package["parent"]["document_id"]) != "claim_form":
+            findings.append(where + "has no claim form as its parent")
+        bundle = package.get("claim_file_bundle")
+        if bundle is not None and bundle_docs.get(bundle) != members:
+            findings.append(where + "and its claim_file bundle do not hold the same documents")
+        detached = {m["document_id"] for m in package["detached"]}
+        if detached != {r["document_id"] for r in rows if r["matter_id"] == package["matter_id"]
+                        and r["disposition"] == "detach"}:
+            findings.append(where + "detached documents differ from the DFE rows")
     return findings
