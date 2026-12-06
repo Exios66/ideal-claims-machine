@@ -56,6 +56,15 @@ jobs:
           diff -r out/p3-a out/p3-b
           icm audit out/p3-a
           icm export-hub out/p3-a --bundles --out out/p3-hub-packages
+      - name: Every text grade is deterministic, paired on the same claims and conforms
+        run: |
+          for grade in T1 T2 T3 T4; do
+            icm generate --config configs/smoke.yaml --text-grade $grade --out out/$grade-a
+            icm generate --config configs/smoke.yaml --text-grade $grade --out out/$grade-b
+            diff -r out/$grade-a out/$grade-b
+            cmp out/a/claims.jsonl out/$grade-a/claims.jsonl
+            icm audit out/$grade-a
+          done
 
   render:
     # PDF and page-image renditions: one Python version, Chromium pinned by the render extra.

@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .scenarios.defects import REGISTRY
 from .world.reference import LINES
@@ -38,6 +38,10 @@ class GenConfig(BaseModel):
     #: Claim packages written beside the documents: "claim_submission" (what the claimant sends)
     #: and "claim_file" (the whole file). Empty writes none.
     bundles: list[str] = ["claim_submission", "claim_file"]
+    #: Text grade of every document (spec section 9): "T0" clean, "T1" PDF extraction, "T2" form
+    #: flattening, "T3" OCR-like, "T4" heavy. The same config at each grade gives a paired set:
+    #: the same claims, documents and filenames, only the text and its labels degraded.
+    text_grade: str = "T0"
 
     @field_validator("lob_weights")
     @classmethod
@@ -78,6 +82,23 @@ class GenConfig(BaseModel):
         if set(v) - set(known) or len(set(v)) != len(v):
             raise ValueError(f"bundles must name each of {known} at most once; got {v}")
         return [k for k in known if k in v]
+
+    @field_validator("text_grade")
+    @classmethod
+    def _text_grade(cls, v: str) -> str:
+        from .noise.text import GRADES
+
+        if v not in GRADES:
+            raise ValueError(f"text_grade must be one of {GRADES}; got {v!r}")
+        return v
+
+    @model_validator(mode="after")
+    def _grade_and_renditions(self) -> "GenConfig":
+        if self.text_grade != "T0" and self.renditions != ["text"]:
+            # A text grade is damage done to the extracted text, not to the paper: the PDF of a
+            # document would no longer state its doc_text. Render PDFs and images at T0.
+            raise ValueError(f"text_grade {self.text_grade} degrades the text only; render pdf and png at T0")
+        return self
 
     @field_validator("renditions")
     @classmethod

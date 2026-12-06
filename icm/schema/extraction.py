@@ -5,7 +5,7 @@ Empty-field contract: an unstated scalar is ``None``, an unstated list is ``[]``
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from . import contract
 
@@ -63,7 +63,12 @@ class ClaimExtraction(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _determination_matches_reasons(self) -> "ClaimExtraction":
+    def _determination_matches_reasons(self, info: ValidationInfo) -> "ClaimExtraction":
+        # Fields a label leaves unscored (text noise made them unreadable) cannot be checked
+        # against each other: validate with context={"unscored": [...]}.
+        unscored = set((info.context or {}).get("unscored", ()))
+        if unscored & {"coverage_determination", "denial_reasons"}:
+            return self
         if self.coverage_determination == "approved" and self.denial_reasons:
             raise ValueError("approved claims carry no denial reasons")
         if self.coverage_determination in ("denied", "partial") and not self.denial_reasons:
