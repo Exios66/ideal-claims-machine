@@ -54,8 +54,9 @@ def policy_cancelled_before_loss(claim: Claim, rng: random.Random):
 
 
 def duplicate_claim(claim: Claim, rng: random.Random):
-    digits = "".join(ch for ch in claim.claim_number if ch.isdigit())
-    claim.duplicate_of = claim.claim_number.replace(digits[-4:], f"{(int(digits[-4:]) + rng.randint(1, 900)) % 10000:04d}")
+    # Every carrier pattern ends in the serial: change its last four digits only, never the year.
+    head, tail = claim.claim_number[:-4], claim.claim_number[-4:]
+    claim.duplicate_of = head + f"{(int(tail) + rng.randint(1, 900)) % 10000:04d}"
     return ["duplicate_of"], "Same loss already handled under an earlier claim number."
 
 
