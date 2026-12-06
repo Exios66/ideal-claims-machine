@@ -154,7 +154,10 @@ def receipts(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLabel] 
     d.line("PAYMENT RECEIPT", role="title")
     d.blank()
     d.kv("Receipt Number", det["invoice_number"])
-    d.kv("Date Paid", claim.date_filed.isoformat())
+    # Prepaid travel is paid when the trip is booked (the policy is bought with it); repairs are
+    # paid once done, by the time the claim is filed.
+    paid = claim.policy.effective if claim.lob == "travel" else claim.date_filed
+    d.kv("Date Paid", paid.isoformat())
     customer_run = F("insured_party", customer.name) if customer == claim.insured else customer.name
     d.kv("Received From", customer_run)
     d.blank()
