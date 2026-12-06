@@ -50,7 +50,7 @@ CORE_FIELDS = ("claim_number", "policy_number", "insured_party", "date_of_loss",
                "insurer", "date_filed")
 #: Document roles that speak for the whole claim, so they carry the core. An attachment (a receipt,
 #: a police report) values only the fields it prints.
-CLAIM_LEVEL_ROLES = ("claim_form", "determination_letter")
+CLAIM_LEVEL_ROLES = ("claim_form", "determination_letter", "adjuster_report", "reservation_of_rights")
 
 CLAIM_TYPES = ("auto", "property", "liability", "health", "life", "workers_comp", "other")
 DETERMINATIONS = ("approved", "denied", "partial", "pending")
@@ -84,7 +84,7 @@ SUBCLASS_BY_LINE = {
     "liability": "liability",
     "workers_comp": "workers_comp",
     "life": "life",
-    "other": "travel",
+    "travel": "travel",
 }
 
 
