@@ -115,6 +115,29 @@ should route to (a cover letter as `correspondence`, for example). Only `expecte
 changes on the generator's side. Dojo's core v4 scoring already handles a row that values only
 some core fields: it scores the fields that are valued.
 
+**Answered by dojo ADR-0027 and its pull request #105 (2026-12-06), with three gaps.** Every
+document of a claim file routes as `insurance_claim` with its role in `group_role`, and the
+client's `document-roles.yaml` sorts each role into `claim_level`, `attachment` or `package`; a
+role it does not list is an `unknown_group_role` error. The file lists the roles of this item's
+table. Since then the generator writes more, so `icm/classes/roles.py` keeps a copy of the file
+(`DOJO_ROLES`) and the roles it adds (`ADDITIONS`), and `tests/test_document_roles.py` checks every
+role written against both, and against dojo's own parser when the checkout has it. The asks:
+
+- **`insurance_claim`, `attachment`:** the attachment library's other fifteen kinds,
+  `attorney_letter`, `beneficiary_form`, `contents_inventory`, `death_certificate`,
+  `declarations_page`, `demand_letter`, `fire_report`, `incident_report`, `photos`,
+  `physician_report`, `recorded_statement`, `summons_complaint`, `sworn_proof_of_loss`,
+  `travel_itinerary` and `wage_statement` (they value only what they print).
+- **`insurance_claim`, `claim_level`:** `claim_note`, the terse note from an insured that is a
+  must-not-be-other hard positive (it speaks for its claim).
+- **`other`, `claim_level`:** `other_document`, every `other`-bin document's role, which dojo's DFE
+  design (its ADR-0028, proposed) puts in the expert's overlay.
+
+Correspondence now carries the Hub's own role, `correspondence`, on every document (dojo reads it
+as claim-level, as it reads a message with no role); the kind stays in `expected_subclass` and
+`doc_kind`. Before, the generator wrote the kind (`email`, `memo`, `dunning_letter`, ...) as the
+role, which the file does not list.
+
 ### 7. Claim packages as an input unit
 
 Each claim is also written as two packages, each one row read at once:
