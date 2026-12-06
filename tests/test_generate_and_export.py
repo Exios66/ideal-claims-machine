@@ -103,6 +103,49 @@ def test_cli_smoke(tmp_path, capsys):
     assert load_config(ROOT / "configs/smoke.yaml").n_claims == len(rows(out, "claims.jsonl"))
 
 
+def test_pipeline_input_carries_no_answers(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    for row in rows(tmp_path, "default.jsonl"):
+        assert not {"icm_determination", "icm_reasons", "icm_defect"} & set(row["metadata"])
+    sidecar = rows(tmp_path, "extended.jsonl")[0]
+    assert {"determination", "reasons", "defect"} <= set(sidecar)
+
+
+def test_renditions_config_is_validated():
+    import pytest
+    from pydantic import ValidationError
+
+    assert GenConfig(renditions=["png", "pdf", "text"]).renditions == ["text", "pdf", "png"]
+    for bad in (["pdf"], ["text", "png"], ["text", "tiff"]):
+        with pytest.raises(ValidationError):
+            GenConfig(renditions=bad)
+
+
+def test_every_generated_field_is_labelled(cfg, tmp_path):
+    """No generated document needs annotation: every scored field has a decided label."""
+    manifest = write_dataset(cfg, tmp_path)
+    completeness = manifest["label_completeness"]
+    assert completeness["needs_annotation"] == 0
+    assert completeness["field_labels"] == completeness["documents"] * len(contract.FIELD_TYPES)
+    for row in rows(tmp_path, "ground_truth.jsonl"):
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        assert set(presence) == set(contract.FIELD_TYPES)
+        assert set(presence.values()) <= set(contract.DECIDED_PRESENCE_CODES)
+
+
+def test_audit_flags_an_undecided_label(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    path = tmp_path / "ground_truth.jsonl"
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    presence = json.loads(row["gt_fields"]["gt_presence"])
+    presence["adjuster"] = "pending_annotation"
+    row["gt_fields"]["gt_presence"] = json.dumps(presence, sort_keys=True)
+    lines[0] = json.dumps(row, ensure_ascii=False, sort_keys=True)
+    path.write_text("".join(line + "\n" for line in lines))
+    assert any("without a decided label" in f for f in audit(tmp_path))
+
+
 def _edit_rows(root: Path, name: str, edit) -> None:
     path = root / name
     lines = [json.loads(line) for line in path.read_text().splitlines()]

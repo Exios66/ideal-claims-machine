@@ -7,16 +7,22 @@ name = "ideal-claims-machine"
 version = "0.1.0"
 description = "Synthetic insurance claim documents with ground truth by construction, in the mailroom row format."
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2.6", "pyyaml>=6"]
+dependencies = ["pydantic>=2.6", "pyyaml>=6", "markupsafe>=2.1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "hypothesis>=6"]
+# PDF and page-image renditions. Pinned: PDF and PNG bytes depend on these exact builds
+# (Playwright pins the Chromium build; run `playwright install chromium` after installing).
+render = ["playwright==1.63.0", "pypdf==7.2.0", "pypdfium2==5.15.2", "pillow==13.0.0"]
 
 [project.scripts]
 icm = "icm.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["icm*"]
+
+[tool.setuptools.package-data]
+icm = ["render/fonts/*", "render/assets/*", "gallery/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

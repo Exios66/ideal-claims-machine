@@ -22,6 +22,7 @@ from ..schema import contract
 from ..schema.labels import DocumentLabel
 
 QUALITY_GRADE = "T0"  # clean text; degraded grades arrive with the noise phase
+IMAGE_GRADE = "Q1"  # born-digital page images; scanned grades arrive with the noise phase
 
 
 def content_sha256(text: str) -> str:
@@ -98,11 +99,10 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "source_dataset": contract.SOURCE_CORPUS,
             "icm_claim_id": claim.claim_id,
             "icm_doc_kind": doc.doc_kind,
-            "icm_determination": decision.determination,
-            "icm_reasons": ",".join(decision.reasons),
-            "icm_defect": gen.defect.kind if gen.defect else "",
             "icm_quality_grade": QUALITY_GRADE,
         }
+        # The outcome, its reasons and the defect are answers: they go in the sidecar, never in
+        # the metadata a pipeline is given.
         default = {"filename": filename, "doc_text": doc.doc_text, "prompt": "", "metadata": metadata}
         ground_truth = {
             "filename": filename,
@@ -147,6 +147,9 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "claim_id": claim.claim_id,
             "doc_kind": doc.doc_kind,
             "quality_grade": QUALITY_GRADE,
+            "determination": decision.determination,
+            "reasons": list(decision.reasons),
+            "defect": gen.defect.kind if gen.defect else "",
             "fields": {n: l.model_dump(mode="json") for n, l in doc.fields.items()},
         }
         rows.append({"default": default, "ground_truth": ground_truth, "extended": extended})
@@ -157,19 +160,78 @@ def _dump(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, sort_keys=True)
 
 
+def config_hash(cfg: GenConfig) -> str:
+    return hashlib.sha256(_dump(cfg.model_dump(mode="json")).encode("utf-8")).hexdigest()[:16]
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, dict[str, Any]]],
+                     renderer: Any, out: Path) -> list[dict[str, Any]]:
+    """PDF and page images of each document; returns one ``renditions.jsonl`` record per document."""
+    from ..render.skins import pick_skin
+    from ..render.to_pdf import normalize_pdf, pdf_pages_png
+
+    records = []
+    for doc, row in zip(gen.layouts, rows):
+        gt = row["ground_truth"]
+        stem = gt["filename"].removesuffix(".txt")
+        skin = pick_skin(cfg.seed, gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
+        pdf = normalize_pdf(renderer.render(doc, skin), title=doc.title or doc.doc_kind,
+                            document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
+                            config_hash=config_hash(cfg))
+        pdf_path = Path("pdf") / f"{stem}.pdf"
+        (out / pdf_path).parent.mkdir(parents=True, exist_ok=True)
+        (out / pdf_path).write_bytes(pdf)
+        record: dict[str, Any] = {
+            "document_id": gt["document_id"], "filename": gt["filename"], "matter_id": gt["matter_id"],
+            "doc_kind": doc.doc_kind, "group_role": gt["group_role"], "title": doc.title or doc.doc_kind,
+            "skin": {k: getattr(skin, k) for k in skin.__dataclass_fields__},
+            "pdf": {"path": pdf_path.as_posix(), "sha256": _sha(pdf)}, "pages": [],
+        }
+        if "png" in cfg.renditions:
+            for number, png in enumerate(pdf_pages_png(pdf), start=1):
+                path = Path("pages") / stem / IMAGE_GRADE / f"page-{number:03d}.png"
+                (out / path).parent.mkdir(parents=True, exist_ok=True)
+                (out / path).write_bytes(png)
+                record["pages"].append({"path": path.as_posix(), "grade": IMAGE_GRADE, "sha256": _sha(png)})
+        records.append(record)
+    return records
+
+
 def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
-    """Generate and write a dataset. Output bytes depend only on the config."""
+    """Generate and write a dataset. Output bytes depend only on the config (and, for PDFs and
+    page images, the pinned Chromium and pdfium builds)."""
+    from contextlib import nullcontext
+
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    lines: dict[str, list[str]] = {k: [] for k in ("default", "ground_truth", "extended", "claims", "defects")}
+    keys = ["default", "ground_truth", "extended", "claims", "defects"]
+    if "pdf" in cfg.renditions:
+        from ..render.to_pdf import PdfRenderer
+
+        keys.append("renditions")
+    lines: dict[str, list[str]] = {k: [] for k in keys}
     coverage: Counter[str] = Counter()
     splits: Counter[str] = Counter()
+    with (PdfRenderer() if "pdf" in cfg.renditions else nullcontext()) as renderer:
+        _generate_into(cfg, out, renderer, lines, coverage, splits)
+    return _finish(cfg, out, lines, coverage, splits)
+
+
+def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[str]],
+                   coverage: Counter[str], splits: Counter[str]) -> None:
     for gen in generate(cfg):
         lines["claims"].append(_dump({"claim": gen.claim.model_dump(mode="json"),
                                       "decision": gen.decision.model_dump(mode="json")}))
         if gen.defect:
             lines["defects"].append(_dump(gen.defect.model_dump(mode="json")))
-        for row in rows_for(cfg, gen):
+        rows = rows_for(cfg, gen)
+        if renderer is not None:
+            lines["renditions"].extend(_dump(r) for r in write_renditions(cfg, gen, rows, renderer, out))
+        for row in rows:
             for key in ("default", "ground_truth", "extended"):
                 lines[key].append(_dump(row[key]))
             gt = row["ground_truth"]
@@ -177,12 +239,16 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
             coverage["|".join((gen.claim.lob, gen.decision.determination, gt["gt_fields"]["intent"],
                                gen.defect.kind if gen.defect else "clean"))] += 1
 
+
+def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Counter[str],
+            splits: Counter[str]) -> dict[str, Any]:
     files = {}
     for key, rows in lines.items():
         path = out / f"{key}.jsonl"
         path.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
         files[path.name] = {"rows": len(rows), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     manifest = {
+        "label_completeness": _label_completeness(lines["ground_truth"]),
         "dataset_name": cfg.dataset_name,
         "generator_version": __version__,
         "contract": contract.CONTRACT_PINS,
@@ -194,3 +260,23 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
+
+
+def _label_completeness(truth_lines: list[str]) -> dict[str, Any]:
+    """How much of the set is labelled: by construction, every field of every document."""
+    rows = [json.loads(line) for line in truth_lines]
+    codes: Counter[str] = Counter()
+    for row in rows:
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        codes.update(presence.get(f, "missing") for f in contract.FIELD_TYPES)
+    decided = sum(n for code, n in codes.items() if code in contract.DECIDED_PRESENCE_CODES)
+    total = sum(codes.values())
+    return {
+        "documents": len(rows),
+        "field_labels": total,
+        "decided": decided,
+        "needs_annotation": total - decided,
+        "presence_codes": dict(sorted(codes.items())),
+        "annotation_method": "synthetic",
+        "note": "Labels are assigned by the generator when each value is printed; none needs annotation.",
+    }
