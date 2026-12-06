@@ -55,7 +55,7 @@ def adjuster_report(claim: Claim, decision: Decision) -> tuple[Doc, DocumentLabe
     received = [ref.ATTACHMENT_LABELS[a.kind] for a in claim.attachments if a.received]
     findings = [
         f"Amount Consistency: the itemised damages total {money(claim.claimed_cents)}, the amount claimed",
-        f"Proof Of Loss: received - {', '.join(received)}",
+        f"Proof Of Loss: received - {', '.join(received)}" if received else "Proof Of Loss: none received",
         f"Policy Limits: {money(cov.limit_cents)}",
         f"Deductible: {money(cov.deductible_cents)}",
     ]
