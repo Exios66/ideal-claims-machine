@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     hub = sub.add_parser("export-hub", help="write a dataset in the Hub layout mailroom-dojo imports")
     hub.add_argument("dataset", help="dataset directory that passes icm audit")
     hub.add_argument("--out", required=True, help="Hub layout directory (manifest.txt + parquet/)")
+    hub.add_argument("--bundles", action="store_true", help="export the claim packages instead of single documents")
     aud = sub.add_parser("audit", help="check a generated dataset against the mailroom contract")
     aud.add_argument("dataset", help="dataset directory")
     args = parser.parse_args(argv)
@@ -51,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "export-hub":
         from .export.hub import export_hub
 
-        print(json.dumps(export_hub(args.dataset, args.out), indent=2))
+        print(json.dumps(export_hub(args.dataset, args.out, bundles=args.bundles), indent=2))
         return 0
 
     findings = audit(args.dataset)
