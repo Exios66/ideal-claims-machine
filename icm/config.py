@@ -35,6 +35,9 @@ class GenConfig(BaseModel):
     #: one is missing. Axes: line, claim_type, subclass, coverage_determination, intent,
     #: group_role, doc_kind, defect.
     require_coverage: dict[str, list[str]] = {}
+    #: Claim packages written beside the documents: "claim_submission" (what the claimant sends)
+    #: and "claim_file" (the whole file). Empty writes none.
+    bundles: list[str] = ["claim_submission", "claim_file"]
 
     @field_validator("lob_weights")
     @classmethod
@@ -67,6 +70,14 @@ class GenConfig(BaseModel):
 
         check_required(v)
         return v
+
+    @field_validator("bundles")
+    @classmethod
+    def _bundles(cls, v: list[str]) -> list[str]:
+        known = ("claim_submission", "claim_file")
+        if set(v) - set(known) or len(set(v)) != len(v):
+            raise ValueError(f"bundles must name each of {known} at most once; got {v}")
+        return [k for k in known if k in v]
 
     @field_validator("renditions")
     @classmethod

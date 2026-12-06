@@ -47,6 +47,42 @@ def audit(dataset_dir: str | Path) -> list[str]:
     if set(default) != {r["filename"] for r in truth}:
         findings.append("default.jsonl and ground_truth.jsonl do not hold the same documents")
 
+    by_matter = _audit_rows(truth, default, findings)
+
+    ids = {r["document_id"] for r in truth}
+    for matter, rows in by_matter.items():
+        if {r["split"] for r in rows} != {mailroom.matter_split(matter)}:
+            findings.append(f"{matter}: the claim file's documents are not all in the matter's split "
+                            f"{mailroom.matter_split(matter)!r}, so a claim would leak across splits")
+        for row in rows:
+            siblings = {r["document_id"] for r in rows} - {row["document_id"]}
+            if set(row["related_document_ids"]) != siblings or not siblings <= ids:
+                findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
+
+    if (root / "bundles.jsonl").exists():
+        findings += audit_bundles(root, default, {r["document_id"]: r for r in truth})
+    elif manifest.get("config", {}).get("bundles"):
+        findings.append("bundles.jsonl is missing although the config asks for claim packages")
+
+    wants_pdf = "pdf" in manifest.get("config", {}).get("renditions", [])
+    if (root / "renditions.jsonl").exists():
+        findings += audit_renditions(root, default)
+    elif wants_pdf or (root / "pdf").exists() or (root / "pages").exists():
+        # Rendered files that nothing indexes cannot be checked against their text or hashes.
+        findings.append("renditions.jsonl is missing: the rendered PDFs and page images cannot be audited")
+
+    for line in _read(root / "claims.jsonl"):
+        again = rederive(line["claim"])
+        decision = line["decision"]
+        if (again["determination"], again["reasons"], again["payable_cents"]) != (
+                decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
+            findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
+    return findings
+
+
+def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
+                findings: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Row checks shared by documents and bundles: identity, routing, schema, labels verbatim."""
     by_matter: dict[str, list[dict[str, Any]]] = {}
     for row in truth:
         name = row["filename"]
@@ -118,31 +154,7 @@ def audit(dataset_dir: str | Path) -> list[str]:
                     elif piece not in text:
                         findings.append(where + f"{field} entry {piece[:40]!r} is not in the text verbatim")
         by_matter.setdefault(row["matter_id"], []).append(row)
-
-    ids = {r["document_id"] for r in truth}
-    for matter, rows in by_matter.items():
-        if {r["split"] for r in rows} != {mailroom.matter_split(matter)}:
-            findings.append(f"{matter}: the claim file's documents are not all in the matter's split "
-                            f"{mailroom.matter_split(matter)!r}, so a claim would leak across splits")
-        for row in rows:
-            siblings = {r["document_id"] for r in rows} - {row["document_id"]}
-            if set(row["related_document_ids"]) != siblings or not siblings <= ids:
-                findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
-
-    wants_pdf = "pdf" in manifest.get("config", {}).get("renditions", [])
-    if (root / "renditions.jsonl").exists():
-        findings += audit_renditions(root, default)
-    elif wants_pdf or (root / "pdf").exists() or (root / "pages").exists():
-        # Rendered files that nothing indexes cannot be checked against their text or hashes.
-        findings.append("renditions.jsonl is missing: the rendered PDFs and page images cannot be audited")
-
-    for line in _read(root / "claims.jsonl"):
-        again = rederive(line["claim"])
-        decision = line["decision"]
-        if (again["determination"], again["reasons"], again["payable_cents"]) != (
-                decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
-            findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
-    return findings
+    return by_matter
 
 
 def mailroom_money(amount: float) -> str:
@@ -191,4 +203,61 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
                     findings.append(where + f"page {number} uses a font that is not vendored: {name}")
             if not page.get("/Resources", {}).get("/XObject"):
                 findings.append(where + f"page {number} has no image (the synthetic marking band)")
+    return findings
+
+
+def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dict[str, dict[str, Any]]) -> list[str]:
+    """Claim packages: rows that pass the same checks as documents, text that is exactly their
+    documents' text in order, the same matter and split, and a PDF that is their PDFs."""
+    from ..export.bundles import SEPARATOR
+
+    findings: list[str] = []
+    bundle_default_rows = _read(root / "bundles_default.jsonl")
+    bundle_default = {r["filename"]: r for r in bundle_default_rows}
+    bundle_truth = _read(root / "bundles_ground_truth.jsonl")
+    if len(bundle_default) != len(bundle_default_rows) or len({r["filename"] for r in bundle_truth}) != len(bundle_truth):
+        findings.append("bundle rows repeat a filename")
+    if set(bundle_default) != {r["filename"] for r in bundle_truth}:
+        findings.append("bundles_default.jsonl and bundles_ground_truth.jsonl do not hold the same bundles")
+    if set(bundle_default) & set(default):
+        findings.append("a bundle reuses a document's filename")
+    _audit_rows(bundle_truth, bundle_default, findings)
+
+    truth = {r["filename"]: r for r in bundle_truth}
+    for record in _read(root / "bundles.jsonl"):
+        name = record["filename"]
+        where = f"{name}: "
+        row, text = truth.get(name), bundle_default.get(name, {}).get("doc_text", "")
+        if row is None:
+            findings.append(where + "composition record without a bundle row")
+            continue
+        parts = [documents.get(d["document_id"]) for d in record["documents"]]
+        if None in parts:
+            findings.append(where + "names a document that is not in the dataset")
+            continue
+        texts = [default[p["filename"]]["doc_text"] for p in parts]
+        if text != SEPARATOR.join(texts):
+            findings.append(where + "bundle text is not its documents' text in order")
+        for entry, part_text in zip(record["documents"], texts):
+            if text[entry["start"]:entry["end"]] != part_text:
+                findings.append(where + f"offsets of {entry['filename']} do not frame its text")
+        if row["related_document_ids"] != [d["document_id"] for d in record["documents"]]:
+            findings.append(where + "related_document_ids are not its documents in order")
+        if {p["matter_id"] for p in parts} != {row["matter_id"]} or {p["split"] for p in parts} != {row["split"]}:
+            findings.append(where + "documents from another matter or split")
+        if row["group_role"] == "claim_file" and len(parts) != sum(
+                1 for d in documents.values() if d["matter_id"] == row["matter_id"]):
+            findings.append(where + "a claim file leaves out one of its matter's documents")
+        for field, label in record["fields"].items():
+            for (start, end), printed in zip(label["spans"], label["as_printed"]):
+                if text[start:end] != printed:
+                    findings.append(where + f"{field} span does not hold its printed value")
+        if "pdf" in record:
+            data = (root / record["pdf"]["path"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != record["pdf"]["sha256"]:
+                findings.append(where + "bundle pdf sha256 differs from bundles.jsonl")
+            from ..render.to_pdf import pdf_text
+
+            if " ".join(pdf_text(data)).split() != text.split():
+                findings.append(where + "bundle pdf does not state exactly the words of its text in order")
     return findings

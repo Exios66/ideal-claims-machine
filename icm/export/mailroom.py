@@ -183,6 +183,92 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
     return rows
 
 
+def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, dict[str, Any]]],
+                    records: list[dict[str, Any]] | None, out: Path) -> list[dict[str, Any]]:
+    """The claim's packages (``icm.export.bundles``) as mailroom rows plus a composition record.
+
+    ``records`` are the documents' rendition records when PDFs were rendered: the bundle PDF is
+    then written to ``claim_files/`` and its pages are the documents' page images.
+    """
+    from . import bundles
+
+    claim, decision = gen.claim, gen.decision
+    matter = matter_of(cfg, claim.index)
+    out_rows = []
+    for kind in cfg.bundles:
+        picked = bundles.members(kind, gen.documents)
+        docs = [gen.documents[i] for i in picked]
+        text, ranges = bundles.bundle_text(docs)
+        line_title = claim.lob.replace("_", " ")
+        subject = (f"{'Claim submission' if kind == 'claim_submission' else 'Claim file'} for {line_title} claim "
+                   f"{claim.claim_number}: {len(docs)} documents, " + ", ".join(d.doc_kind.replace('_', ' ') for d in docs) + ".")
+        fields = bundles.merge_labels(kind, docs, ranges, subject, text)
+        label = DocumentLabel(claim_id=claim.claim_id, doc_kind=kind, group_role=kind, doc_text=text, fields=fields)
+        filename = filename_of(cfg, claim.index, kind)
+        doc_id = document_id(filename)
+        members = [rows[i]["ground_truth"] for i in picked]
+        metadata = {
+            "category": claim.lob,
+            "peril": claim.loss.peril,
+            "claim_amount": f"{claim.claimed_cents / 100:.2f}",
+            "insurance_company": claim.policy.carrier,
+            "intake_channel": "document_bundle",
+            "has_attachments": "true" if len(docs) > 1 else "false",
+            "record_id": f"{claim.claim_id}:{kind}",
+            "source_dataset": contract.SOURCE_CORPUS,
+            "icm_claim_id": claim.claim_id,
+            "icm_doc_kind": kind,
+            "icm_quality_grade": QUALITY_GRADE,
+            "icm_bundle_documents": str(len(docs)),
+        }
+        default = {"filename": filename, "doc_text": text, "prompt": "", "metadata": metadata}
+        ground_truth = {
+            **{k: v for k, v in members[0].items() if k not in ("gt_fields",)},
+            "filename": filename,
+            "source_filename": filename,
+            "source_document_id": metadata["record_id"],
+            "gt_fields": encode_gt_fields(label),
+            "document_id": doc_id,
+            "content_sha256": content_sha256(text),
+            "normalized_text_sha256": normalized_text_sha256(text),
+            "split": split_of(filename),
+            "matter_id": matter,
+            "group_id": matter,
+            "group_role": kind,
+            "thread_position": "0",
+            "thread_size": str(len(docs)),
+            "related_document_ids": [m["document_id"] for m in members],
+        }
+        composition: dict[str, Any] = {
+            "document_id": doc_id, "filename": filename, "claim_id": claim.claim_id, "matter_id": matter,
+            "kind": kind, "separator": bundles.SEPARATOR,
+            "determination": decision.determination, "reasons": list(decision.reasons),
+            "defect": gen.defect.kind if gen.defect else "",
+            "documents": [{"document_id": m["document_id"], "filename": m["filename"], "doc_kind": d.doc_kind,
+                           "group_role": d.group_role, "start": s, "end": e}
+                          for m, d, (s, e) in zip(members, docs, ranges)],
+            "fields": {n: f.model_dump(mode="json") for n, f in fields.items()},
+        }
+        if records is not None:
+            parts = [records[i] for i in picked]
+            pdf, counts = bundles.merge_pdfs([(out / r["pdf"]["path"]).read_bytes() for r in parts])
+            from ..render.to_pdf import normalize_pdf
+
+            pdf = normalize_pdf(pdf, title=f"{kind.replace('_', ' ').title()} {claim.claim_number}",
+                                document_id=doc_id, fixed_date=cfg.as_of_date.isoformat(), config_hash=config_hash(cfg))
+            path = Path("claim_files") / f"{filename.removesuffix('.txt')}.pdf"
+            (out / path).parent.mkdir(parents=True, exist_ok=True)
+            (out / path).write_bytes(pdf)
+            composition["pdf"] = {"path": path.as_posix(), "sha256": _sha(pdf)}
+            first = 1
+            for entry, count, r in zip(composition["documents"], counts, parts):
+                entry["pages"] = [first, first + count - 1]
+                first += count
+            composition["pages"] = [page for r in parts for page in r["pages"]]
+        out_rows.append({"default": default, "ground_truth": ground_truth, "composition": composition})
+    return out_rows
+
+
 def _dump(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, sort_keys=True)
 
@@ -236,6 +322,8 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     keys = ["default", "ground_truth", "extended", "claims", "defects"]
+    if cfg.bundles:
+        keys += ["bundles_default", "bundles_ground_truth", "bundles"]
     if "pdf" in cfg.renditions:
         from ..render.to_pdf import PdfRenderer
 
@@ -262,8 +350,13 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
             lines["defects"].append(_dump(gen.defect.model_dump(mode="json")))
         axes.add_claim(gen.claim.lob, gen.decision.determination, gen.defect.kind if gen.defect else "clean")
         rows = rows_for(cfg, gen)
-        if renderer is not None:
-            lines["renditions"].extend(_dump(r) for r in write_renditions(cfg, gen, rows, renderer, out))
+        records = write_renditions(cfg, gen, rows, renderer, out) if renderer is not None else None
+        if records is not None:
+            lines["renditions"].extend(_dump(r) for r in records)
+        for bundle in bundle_rows_for(cfg, gen, rows, records, out):
+            lines["bundles_default"].append(_dump(bundle["default"]))
+            lines["bundles_ground_truth"].append(_dump(bundle["ground_truth"]))
+            lines["bundles"].append(_dump(bundle["composition"]))
         for row in rows:
             for key in ("default", "ground_truth", "extended"):
                 lines[key].append(_dump(row[key]))
