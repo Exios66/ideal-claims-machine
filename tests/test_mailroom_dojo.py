@@ -296,3 +296,79 @@ def test_file_defects_score_perfectly_under_dojo(profile, tmp_path):
                                       subclass=subclass)
             assert result.overall_score == 1.0, (row["filename"], result.field_scores)
             assert result.audit_support["verified_precision"] == 1.0, row["filename"]
+
+
+# --- experiment sets: dojo's split importer accepts ours against our own Hub index ------------
+
+
+@pytest.mark.parametrize("bundles", [False, True], ids=["documents", "claim_packages"])
+def test_experiment_sets_import_into_dojo(tmp_path, bundles):
+    pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
+    hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
+    dojo_splits = pytest.importorskip("mailroom_labels.splits", reason="mailroom-labels not installed")
+    from mailroom_labels.models import CorpusEntry
+    from mailroom_labels.profile import load_profile
+    from mailroom_labels.snapshot import load_snapshot
+
+    from icm import splits
+    from icm.export.hub import export_hub
+
+    data, layout = tmp_path / "data", tmp_path / "hub-layout"
+    cfg = GenConfig(n_claims=40, seed=13, lob_weights=ALL_LINES, splits=splits.SplitConfig(split_id="icm-v1"))
+    write_dataset(cfg, data)
+    summary = export_hub(data, layout, bundles=bundles)
+    pins = {"0" * 40: {p.relative_to(layout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in layout.rglob("*") if p.is_file()}}
+    profile_path = CLIENT / "profile.yaml"
+    built = hub.build_hub(
+        tmp_path / "snapshot", dataset_dir=layout, default_dir=layout, profile=load_profile(profile_path),
+        profile_sha256=hashlib.sha256(profile_path.read_bytes()).hexdigest(),
+        repository=contract.SOURCE_CORPUS, revision="0" * 40, pins=pins,
+    )
+    index = {r.data["document_id"]: CorpusEntry(document_id=r.data["document_id"], doc_class=r.data["doc_class"],
+                                                subclass=r.data["subclass"], split=r.data["split"])
+             for r in load_snapshot(tmp_path / "snapshot").rows()}
+
+    source = layout / summary["split"]["path"]
+    rows, problems = dojo_splits.parse_assignments((source / "assignments.jsonl").read_bytes(),
+                                                   frozenset(cfg.splits.sets))
+    assert problems == [] and set(rows) == set(index)
+    manifest = dojo_splits.build_splits(
+        tmp_path / "imported" / "icm-v1", source_file=source / "assignments.jsonl",
+        source_manifest=source / "manifest.json", source_path="splits/icm-v1", repository=contract.SOURCE_CORPUS,
+        commit="0" * 40, index=index,
+        index_ref={"snapshot_id": "icm-test", "manifest_hash": "0" * 64, "revision": "0" * 40},
+    )
+    check = manifest["index_check"]
+    assert check["result"] == "pass" and check["subclass_disagreements"] == 0
+    assert check["assigned_in_index"] == len(index) == built.source["rows"]
+    assert manifest["row_schema"] == splits.ROW_SCHEMA
+    loaded = dojo_splits.load_splits(tmp_path / "imported" / "icm-v1", index)
+    for doc_id, entry in index.items():
+        assert entry.split == splits.hf_split(loaded.set_of(doc_id)), doc_id
+
+
+# --- the correspondence spec equals dojo's profile --------------------------------------------
+
+
+def test_correspondence_spec_matches_the_profile(profile):
+    from icm.classes.registry import CORRESPONDENCE
+
+    assert profile.field_types("correspondence") == dict(CORRESPONDENCE.field_types)
+    assert profile.require_class("correspondence").subclasses.tokens == CORRESPONDENCE.known_subclasses
+    for field, ours in CORRESPONDENCE.vocabularies.items():
+        assert profile.label_vocabulary("correspondence", field).tokens == ours, field
+    core = _yaml(SCHEMAS / "correspondence" / "core.v3.yaml")
+    assert tuple(f["name"] for f in core["fields"]) == CORRESPONDENCE.core_fields
+
+
+def test_the_specialists_are_dojos():
+    from icm.classes import REGISTRY
+
+    profile = _yaml(CLIENT / "profile.yaml")
+    text = json.dumps(profile)
+    for spec in REGISTRY.values():
+        if spec.registered_in_dojo:
+            assert spec.specialist in text, spec.key
+        else:
+            assert spec.specialist not in text, f"{spec.key} is registered upstream now: copy dojo's spec"

@@ -22,6 +22,13 @@ PALETTES = (
     ("#334a2a", "#ecf2e8"),
 )
 MARKS = ("ring", "diamond", "bars", "chevron", "square", "arc")
+#: Palettes only held-out matters use (``icm.splits``): a held-out document never shares a carrier
+#: colour scheme with a document a prompt was tuned or calibrated on.
+HELDOUT_PALETTES = (
+    ("#4a2f6b", "#f1ecf7"),
+    ("#1f5a5f", "#e6f3f3"),
+    ("#5a4a1f", "#f4f1e4"),
+)
 
 
 @dataclass(frozen=True)
@@ -37,9 +44,9 @@ class Skin:
     density: str  # "regular" | "compact"
 
 
-def pick_skin(seed: int, carrier: str, index: int, doc_kind: str) -> Skin:
+def pick_skin(seed: int, carrier: str, index: int, doc_kind: str, heldout: bool = False) -> Skin:
     house = substream(seed, "carrier-skin", carrier)
-    accent, tint = house.choice(PALETTES)
+    accent, tint = house.choice(HELDOUT_PALETTES if heldout else PALETTES)
     mark = house.choice(MARKS)
     house_font = house.choice(("serif", "sans"))
     letterhead = house.choice(("left", "center", "split"))
