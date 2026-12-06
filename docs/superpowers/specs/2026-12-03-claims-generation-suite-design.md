@@ -216,8 +216,12 @@ Subrogation, Independent Medical Exam, Amount Consistency.
 
 **Label rules the generator must obey**
 
-- *Verbatim contract:* every scalar ground-truth value appears verbatim in `doc_text`
-  (asserted at render time in the existing claims renderer).
+- *Verbatim contract:* every populated `id`, `name` and `date` value, and every entry of
+  `damages_description`, `denial_reasons` and `supporting_documents`, appears verbatim in
+  `doc_text`; a `money` value appears as its printed amount. Label fields (`claim_type`,
+  `coverage_determination`, `intent`) take canonical vocabulary values and need not be
+  printed: `intent` in particular is a property of the document, never a string on it.
+  `icm audit` asserts these rules on the written dataset.
 - *Empty-field contract:* an unstated scalar is `null`, an unstated list is `[]`, and
   correct emptiness earns full credit.
 - *Presence codes:* every labeled field carries one of `populated`,
@@ -340,9 +344,12 @@ uploaded low-quality image, using multimodal models.
 
 Rules that keep the three honest:
 
-- One claim, one label record. The same field truth and extractability status (section 9)
-  apply to all three renditions; only positions differ (character spans in text, page and
-  box in images).
+- One claim, one truth. The true value of every field is shared by all three renditions,
+  but extractability (section 9) is recorded **per rendition**, and each rendition's scored
+  label follows its own status: capture noise can make a field `unreadable` in the page
+  images and their OCR text while the clean text still shows it, so that field is scored
+  in the clean-text row and unscored in the image rows. Positions also differ (character
+  spans in text, page and box in images).
 - The image experiment gets **no text layer**. Degraded PDFs and images are rasterised, so
   a model cannot read the answer from hidden text. Clean text and labels are kept out of
   model inputs.
@@ -361,8 +368,11 @@ into scored labels unless the mailroom registers the field.
 
 **Layer A — scored core: `InsuranceClaimExtraction`, exactly as in section 3.**
 This is the bare-bones schema every generated document is labeled against from day one.
-The exporter imports the pydantic model and the scorer's field registry and fails the build
-on any drift, so a schema change upstream is caught here rather than in a scored run.
+The generator imports no mailroom code at runtime (section 10a): the exporter writes from
+the pinned contract in `icm/schema/contract.py`. Drift is caught by tests instead:
+`tests/test_mailroom_dojo.py` compares the pinned field types, vocabularies and subclasses
+with mailroom-dojo's scoring profile and scores the ground truth as a prediction. Those tests
+skip when the dojo checkout is not available, so a drift check needs that checkout.
 
 How each field's truth is produced:
 
@@ -406,7 +416,7 @@ attachments at all, and only as a list of names, so attachments are the first in
 | Increment | Adds | Status |
 |---|---|---|
 | 0 Core | The 17 fields of section 3 | built (phases 0–2) |
-| 1 Attachment manifest | Per referenced attachment: kind, reference number, issuer, date, amount, received or missing | world model built; documents in phase 3 |
+| 1 Attachment manifest | Per referenced attachment: kind, reference number, received or missing (built); issuer, date and amount (not yet in the `Attachment` model) | kind, reference and receipt in the world model; issuer, date and amount remaining; documents in phase 3 |
 | 2 Parties and contact | Claimant vs. insured, addresses, phone, representative | in the world model; unscored |
 | 3 Line items | Itemised amounts with covered / not covered | in the world model; unscored |
 | 4 Line-specific entities | Vehicle, property, injury, provider and so on (Layer B) | later phases |
@@ -840,8 +850,10 @@ suite must not be able to produce something usable as a real submission.
   and court documents **[owner's decision, 2026-12-05; supersedes a text marking]**. It is
   deliberately not part of `doc_text`: the clean text is the pipeline input the labels are
   scored against, and a marking printed into it would be a token no real claim carries. The
-  text rows say they are synthetic through `source_corpus`, `annotation_method: synthetic`
-  and the manifest.
+  ground-truth rows record `source_corpus`, `annotation_method: synthetic` and
+  `matter_construction: synthetic_constructed`. A `default.jsonl` row records
+  `metadata.source_dataset` as that same corpus key, and the manifest records the generator
+  version and the config. Those fields are the synthetic provenance.
 - No real claim data is ever used as a generation source. Real samples, if provided, are
   used only for aggregate calibration statistics and are never committed.
 
@@ -853,7 +865,7 @@ Each phase ends with something usable by the mailroom team.
 
 | Phase | Delivers | Done when |
 |---|---|---|
-| 0 Foundations | Repo skeleton, config, seeding, CLI, local checks (`scripts/check.sh`; no GitHub Actions), pinned contract versions | `icm generate --config configs/smoke.yaml --out out/smoke` runs and is deterministic |
+| 0 Foundations | Repo skeleton, config, seeding, CLI, local checks (`pytest`; no GitHub Actions; the `scripts/check.sh` wrapper follows with the noise phases), pinned contract versions | `icm generate --config configs/smoke.yaml --out out/smoke` runs and is deterministic |
 | 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows run through the frozen sandbox and score 1.0 against themselves; mailroom-dojo module planned |
 | 2 World + rules | World sampler, rule engine with reason codes, defect registry, double derivation for auto, property and liability | Invariant and double-derivation tests pass over 10k claims |
 | 3 First claim files, three renditions | Render engine (layout → PDF, page images, text) and templates for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement; plus the core attachments (police report, medical bill, estimate, receipt, cover letter); claim packages | A balanced set covering every `claim_type`, determination and intent value exists as PDF, clean image and clean text; text rows and packages scored and imported in mailroom-dojo; contact sheets reviewed for likeness. **Built**, except the health line and the frozen-sandbox baseline run, which is superseded by mailroom-dojo as the scorer and stays open only as an optional comparison |

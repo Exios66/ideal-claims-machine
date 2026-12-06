@@ -52,12 +52,13 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
         kinds = _selectable(cfg, claim)
         # A claim no selected defect applies to (a below-deductible defect on a zero-deductible
         # policy) is redrawn, so the configured defect rate is met rather than silently missed.
-        for attempt in range(1, MAX_REDRAWS + 1):
-            if kinds:
-                break
+        # Check after every draw, including the last: the redraw that finally fits must be kept.
+        attempt = 0
+        while not kinds and attempt < MAX_REDRAWS:
+            attempt += 1
             claim = sample_claim(substream(cfg.seed, "claim", index, attempt), index, lob, cfg.as_of_date)
             kinds = _selectable(cfg, claim)
-        else:
+        if not kinds:
             raise ValueError(f"claim {index}: none of the selected defect kinds applies to a {lob} claim "
                              f"in {MAX_REDRAWS} draws; check defect_weights")
         weights = [cfg.defect_weights.get(k, 1.0) for k in kinds]

@@ -95,7 +95,10 @@ def _misstate(kind: str, printed: str, value: Any, rng: random.Random) -> tuple[
         try:
             stated = date.fromisoformat(f"{d.year}-{wrong}")
         except ValueError:  # an impossible date: the year is mistyped instead
-            stated = d.replace(year=d.year - 1)
+            try:
+                stated = d.replace(year=d.year - 1)
+            except ValueError:  # 29 February, rolled into a year that is not a leap year
+                stated = d.replace(year=d.year - 1, day=28)
         return stated.isoformat(), stated.isoformat()
     if kind == "money":
         cents = round(float(value) * 100)

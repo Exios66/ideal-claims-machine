@@ -15,17 +15,28 @@ from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.generate import generate_claim
 from icm.noise import image
-from icm.noise.text import EMPTY_CAUSE, relabel
+from icm.noise.text import EMPTY_CAUSE, Degraded, _span_status, relabel
 from pydantic import ValidationError
 
-playwright = pytest.importorskip("playwright.sync_api", reason="the render extra is not installed")
 
-from .test_render import _browser_available
+def _scans_available() -> bool:
+    """Chromium and tesseract, needed only by the tests that render and OCR a page."""
+    if not shutil.which("tesseract"):
+        return False
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return False
+    try:
+        with sync_playwright() as p:
+            p.chromium.launch().close()
+        return True
+    except Exception:  # noqa: BLE001 - any launch failure means no browser
+        return False
 
-pytestmark = [
-    pytest.mark.skipif(not _browser_available(), reason="no Chromium for Playwright"),
-    pytest.mark.skipif(not shutil.which("tesseract"), reason="no tesseract binary"),
-]
+
+needs_scan = pytest.mark.skipif(
+    not _scans_available(), reason="scanned grades need Playwright Chromium and tesseract")
 
 CFG = GenConfig(n_claims=2, seed=7, defect_rate=0.5, renditions=["text", "pdf", "png"],
                 lob_weights={"auto": 1.0, "workers_comp": 1.0}, bundles=["claim_file"])
@@ -47,11 +58,13 @@ def _read(path: Path) -> list[dict]:
 
 
 @pytest.mark.parametrize("grade", SCANNED)
+@needs_scan
 def test_every_scanned_grade_passes_the_audit(scans, grade):
     assert audit(scans[grade]) == []
 
 
 @pytest.mark.parametrize("grade", SCANNED)
+@needs_scan
 def test_scans_are_paired_with_the_born_digital_set(scans, grade):
     from icm.render.to_pdf import pdf_text
 
@@ -72,11 +85,13 @@ def test_scans_are_paired_with_the_born_digital_set(scans, grade):
 
 
 @pytest.mark.parametrize("grade", SCANNED)
+@needs_scan
 def test_the_marking_band_is_never_read_as_text(scans, grade):
     for row in _read(scans[grade] / "default.jsonl"):
         assert "SYNTHETIC" not in row["doc_text"].upper() and "claims-machine" not in row["doc_text"]
 
 
+@needs_scan
 def test_ocr_text_is_what_the_pipeline_gets_and_labels_follow_it(scans):
     rows = {r["filename"]: r for r in _read(scans["Q3"] / "default.jsonl")}
     clean = {r["filename"]: r["clean_text"] for r in _read(scans["Q3"] / "renditions.jsonl")}
@@ -91,6 +106,7 @@ def test_ocr_text_is_what_the_pipeline_gets_and_labels_follow_it(scans):
     assert differs, "OCR reproduced every document exactly, so nothing was read from the images"
 
 
+@needs_scan
 def test_scanned_pages_are_degraded_images(scans):
     from PIL import Image
 
@@ -101,18 +117,21 @@ def test_scanned_pages_are_degraded_images(scans):
     assert q4["image_noise"]["dpi"] == 200 and fax.width == round(8.5 * 200)
 
 
+@needs_scan
 def test_same_scan_same_bytes(scans, tmp_path):
     write_dataset(CFG.model_copy(update={"image_grade": "Q5"}), tmp_path)
     for name in ("default.jsonl", "ground_truth.jsonl", "extended.jsonl", "renditions.jsonl"):
         assert (tmp_path / name).read_bytes() == (scans["Q5"] / name).read_bytes(), name
 
 
+@needs_scan
 def test_manifest_records_the_ocr_engine(scans):
     manifest = json.loads((scans["Q3"] / "manifest.json").read_text())
     assert manifest["ocr_engine"]["engine"].startswith("tesseract ")
     assert "ocr_engine" not in json.loads((scans["Q1"] / "manifest.json").read_text())
 
 
+@needs_scan
 def test_scanned_truth_scores_perfectly_under_dojo(scans):
     pytest.importorskip("mailroom_dojo.field_scoring", reason="mailroom-dojo not installed")
     from icm.export.mailroom import decode_gt_fields
@@ -180,3 +199,17 @@ def test_image_grade_is_validated():
         GenConfig(image_grade="Q3")
     with pytest.raises(ValidationError, match="needs renditions"):
         GenConfig(image_grade="Q3", renditions=["text", "pdf", "png"], text_grade="T2")
+
+
+def test_a_moved_value_is_not_read_from_inside_a_longer_token():
+    clean = "Claim 100 filed"
+    start = clean.index("100")
+    buried = Degraded("reference 1000 only", [-1] * len(clean), {}, search_moved=True)
+    status, _ = _span_status(clean, buried, start, start + 3)
+    assert status != "clear"
+    placed = Degraded("the number landed here\n100", [-1] * len(clean), {}, search_moved=True)
+    status, span = _span_status(clean, placed, start, start + 3)
+    assert status == "clear" and placed.text[span[0]:span[1]] == "100"
+    twice = Degraded("100\n100", [-1] * len(clean), {}, search_moved=True)
+    status, _ = _span_status(clean, twice, start, start + 3)
+    assert status != "clear"
