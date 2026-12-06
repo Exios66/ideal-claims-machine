@@ -163,9 +163,12 @@ if [ -n "${PR_NUMBER:-}" ]; then
     echo "error: PR_NUMBER is set but gh is not installed; PR #$PR_NUMBER not checked" >&2
     status=1
   else
-    repo_args=()
-    [ -n "${GITHUB_REPOSITORY:-}" ] && repo_args=(--repo "$GITHUB_REPOSITORY")
-    if pr_text=$(gh pr view "$PR_NUMBER" "${repo_args[@]}" --json title,body --jq '.title + "\n" + .body'); then
+    # REST, not `gh pr view`: GraphQL is refused in cloud agent sessions.
+    repo="${GITHUB_REPOSITORY:-}"
+    if [ -z "$repo" ]; then
+      repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##' || true)
+    fi
+    if [ -n "$repo" ] && pr_text=$(gh api "repos/$repo/pulls/$PR_NUMBER" --jq '.title + "\n" + (.body // "")'); then
       rc=0; printf '%s\n' "$pr_text" | scan || rc=$?
       if [ "$rc" -eq 0 ]; then
         echo "error: PR #$PR_NUMBER title or body carries a session link, id or trailer" >&2

@@ -316,9 +316,13 @@ def test_script_checks_the_pull_request_title_and_body(
     bindir.mkdir()
     (tmp_path / "pr.txt").write_text(f"a title\n{body}\n")
     fake = bindir / "gh"
-    fake.write_text(f"#!/bin/sh\ncat '{tmp_path / 'pr.txt'}'\n")
+    # The fake answers only the REST route (GraphQL is refused in cloud sessions).
+    fake.write_text(
+        '#!/bin/sh\n[ "$1" = api ] && [ "$2" = repos/o/r/pulls/7 ] || exit 9\n'
+        f"cat '{tmp_path / 'pr.txt'}'\n"
+    )
     fake.chmod(0o755)
-    env = dict(env, PATH=f"{bindir}{os.pathsep}{env['PATH']}", PR_NUMBER="7")
+    env = dict(env, PATH=f"{bindir}{os.pathsep}{env['PATH']}", PR_NUMBER="7", GITHUB_REPOSITORY="o/r")
     proc = _check(path, env)
     assert proc.returncode == expected, proc.stderr
     assert SID not in proc.stdout + proc.stderr
