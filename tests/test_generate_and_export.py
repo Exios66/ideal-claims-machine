@@ -307,3 +307,52 @@ def test_redraws_still_fail_when_nothing_eligible_is_drawn(monkeypatch):
     monkeypatch.setattr(generate_mod, "_selectable", lambda cfg, claim: [])
     with pytest.raises(ValueError, match="none of the selected defect kinds"):
         generate_claim(GenConfig(n_claims=1, seed=1, defect_rate=1.0), 0)
+
+
+def test_audit_reports_labels_that_do_not_decode(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["gt_fields"]["denial_reasons"] = "["
+        rows[1]["gt_fields"]["gt_presence"] = "{"
+        rows[2]["gt_fields"]["gt_presence"] = "[]"
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    findings = audit(tmp_path)
+    assert sum("gt_fields do not decode" in f for f in findings) == 2
+    assert any("gt_presence is not a mapping" in f for f in findings)
+
+
+def test_audit_checks_the_normalized_text_digest(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["normalized_text_sha256"] = "0" * 64
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    assert any("normalized_text_sha256 does not match the text" in f for f in audit(tmp_path))
+
+
+def test_audit_checks_the_determination_label_against_the_claim(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    changed = []
+
+    def corrupt(rows):
+        for row in rows:
+            if decode_gt_fields(row["gt_fields"])["coverage_determination"] == "approved":
+                row["gt_fields"]["coverage_determination"] = "pending"  # a valid word, the wrong answer
+                changed.append(row["filename"])
+                return
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    assert changed
+    findings = audit(tmp_path)
+    assert any(f.startswith(changed[0]) and "is not the claim's re-derived determination 'approved'" in f
+               for f in findings)
+
+
+def test_every_checklist_entry_has_its_printed_span(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    for ext in rows(tmp_path, "extended.jsonl"):
+        label = ext["fields"]["claim_checklist"]
+        assert label["as_printed"] == (label["value"] or []), ext["filename"]
