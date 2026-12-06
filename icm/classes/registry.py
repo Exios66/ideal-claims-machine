@@ -105,8 +105,7 @@ CORRESPONDENCE = ClassSpec(
                    "press_communication", "other"),
     }),
     source="config/clients/mailroom-dataset/extraction-schema/correspondence/core.v3.yaml",
-    # The other bin's hard positives and boundary pairs; typed correspondence widens this (stack 13).
-    emitted=("email", "demand"),
+    # All nine: typed correspondence (``icm.mail.correspondence``) writes every subclass.
 )
 
 #: The ``other`` class: dojo's ``unknown_label``, the last-resort route. Not registered in dojo

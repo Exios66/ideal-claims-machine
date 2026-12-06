@@ -57,5 +57,9 @@ def addressee(rng: random.Random) -> tuple[str, str]:
     return name, address
 
 
+def address(rng: random.Random) -> str:
+    return _address(rng)[0]
+
+
 def person(rng: random.Random) -> str:
     return _person(rng)
