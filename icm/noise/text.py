@@ -248,7 +248,8 @@ class Degraded:
     params: dict[str, Any]
     garbled_lines: list[int] = field(default_factory=list)
     #: OCR reads columns in another order than the clean text: a value the alignment did not
-    #: keep in place, but that the text still prints exactly, is taken where it is printed.
+    #: keep in place, but that the text still prints exactly once as its own token, is taken
+    #: where it is printed. A copy buried in a longer token, or two copies, is not.
     search_moved: bool = False
 
 
@@ -277,11 +278,37 @@ def degrade(text: str, grade: str, rng: random.Random, as_of: str) -> Degraded:
     return Degraded(new_text, new_pos, params, garbled)
 
 
+def _unique_bounded_span(text: str, needle: str) -> tuple[int, int] | None:
+    """Where ``needle`` occurs once as its own token, or None if it is missing or ambiguous.
+
+    A hit inside a longer token does not count: the digits of one amount inside a different
+    amount would otherwise be labelled as a clear read of the shorter value. Two separate
+    tokens with the same text are ambiguous, so neither is used.
+    """
+    if not needle:
+        return None
+    found: tuple[int, int] | None = None
+    start = 0
+    while True:
+        at = text.find(needle, start)
+        if at < 0:
+            return found
+        end = at + len(needle)
+        before = text[at - 1] if at else ""
+        after = text[end] if end < len(text) else ""
+        if not before.isalnum() and not after.isalnum():
+            if found is not None:
+                return None
+            found = (at, end)
+        start = at + 1
+
+
 def _span_status(clean: str, d: Degraded, s: int, e: int) -> tuple[str, tuple[int, int] | None]:
     status, span = _mapped_status(clean, d, s, e)
-    if status != "clear" and d.search_moved and clean[s:e] in d.text:
-        at = d.text.index(clean[s:e])
-        return "clear", (at, at + e - s)
+    if status != "clear" and d.search_moved:
+        moved = _unique_bounded_span(d.text, clean[s:e])
+        if moved is not None:
+            return "clear", moved
     return status, span
 
 
