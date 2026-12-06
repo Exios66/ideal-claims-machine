@@ -317,7 +317,7 @@ so any stage can be rerun alone and stages can be developed independently.
 | 4 Render | document plan → clean text (and, later, clean PDF with boxes) + label record | Label is written by the same code that places the text; the verbatim contract (section 3) is checked on the written dataset by `icm audit` |
 | 5 Fill noise | clean → "as filled" | Changes what the document says; label follows the as-printed value |
 | 6 Capture noise | as-filled → degraded text, or scanned image → OCR text | `icm audit` re-checks the verbatim contract for `clear` fields and the spans of `degraded` ones; a field that no longer survives is re-coded, never left wrong |
-| 7 Export | label records → mailroom-dataset rows, claim packages, Hub parquet | Validated against the `insurance_claim` contract pinned from mailroom-dojo |
+| 7 Export | label records → mailroom-dataset rows, claim packages, Hub parquet | Written from the contract pinned from mailroom-dojo, without validation at export; `icm audit` and the contract tests then validate the decoded labels against it, and `tests/test_mailroom_dojo.py` catches drift from mailroom-dojo when its checkout is present |
 | 8 Score & QA | dataset → coverage report and `icm audit`; pipeline runs → mailroom-dojo | The mailroom's own scorer is the scorer; this repo only audits the generator |
 
 **Stack (as built):** Python 3.11 or later; pydantic v2; one layout model per document
