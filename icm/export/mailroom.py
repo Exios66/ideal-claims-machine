@@ -46,8 +46,34 @@ def split_of(filename: str) -> str:
     return "test" if int(hashlib.md5(filename.encode("utf-8")).hexdigest(), 16) % 10 == 0 else "train"
 
 
+def matter_of(cfg: GenConfig, index: int) -> str:
+    return f"ICM-MATTER-s{cfg.seed}-{index:06d}"
+
+
+def matter_split(matter_id: str) -> str:
+    """The split a whole claim file takes: the mailroom rule, applied to the matter id."""
+    return split_of(matter_id)
+
+
+#: Most suffixes tried to land a filename in its matter's split; a test name needs ~10 on average.
+MAX_SPLIT_SALT = 400
+
+
 def filename_of(cfg: GenConfig, index: int, doc_kind: str) -> str:
-    return f"icm-s{cfg.seed}-{index:06d}-{doc_kind.replace('_', '-')}.txt"
+    """A stable, unique filename whose mailroom split (``md5(filename) % 10``) is its matter's.
+
+    Every document of a claim, and every bundle of them, must sit in one split: a bundle holds
+    its documents' text verbatim, so a claim split across train and test would leak. The
+    mailroom rule stays the rule; the first name (``...-<kind>.txt``, then ``...-<kind>-<k>.txt``)
+    that the rule puts in the matter's split is chosen. Deterministic, so names are stable.
+    """
+    stem = f"icm-s{cfg.seed}-{index:06d}-{doc_kind.replace('_', '-')}"
+    want = matter_split(matter_of(cfg, index))
+    for salt in range(MAX_SPLIT_SALT):
+        name = f"{stem}.txt" if salt == 0 else f"{stem}-{salt}.txt"
+        if split_of(name) == want:
+            return name
+    raise AssertionError(f"no filename for {stem} lands in split {want}")  # pragma: no cover
 
 
 def encode_gt_fields(doc: DocumentLabel) -> dict[str, Any]:
@@ -84,7 +110,7 @@ def decode_gt_fields(gt_fields: dict[str, Any]) -> dict[str, Any]:
 
 def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, Any]]]:
     claim, decision = gen.claim, gen.decision
-    matter = f"ICM-MATTER-s{cfg.seed}-{claim.index:06d}"
+    matter = matter_of(cfg, claim.index)
     names = [filename_of(cfg, claim.index, d.doc_kind) for d in gen.documents]
     ids = [document_id(n) for n in names]
     rows = []
