@@ -207,6 +207,32 @@ The asks:
 6. **The context rule**: a bill inside a claim file is that claim's attachment; a standalone
    invoice is `other`.
 
+### 11. Field admission for correspondence, from typed correspondence with gold-grade labels
+
+The corpus's correspondence is 806 documents with silver labels only: 425 emails, 3 attorney
+demands and no `other`; `demand_amount` is valued on no document and one `urgency` value holds
+0.884 of them, so dojo's field admission cannot admit either field. The generator's
+`correspondence_mail` stream writes all nine subclasses in about equal shares, as threads (a
+vendor dispute runs email, letter, demand, attorney demand; a kickoff memo, invite and
+follow-up; a policy memo and its notice; a launch email and its press release; courtesy notes
+for `other`), each labelled by construction: `demand_amount` valued on every demand and attorney
+demand where it is printed, `urgency` printed with its cue (a deadline, URGENT, CRITICAL, an
+embargo) with no value drawn for more than 0.8 of any subclass, `action_items` and `additional_recipients`
+verbatim. A forwarded email is drawn only for held-out matters.
+
+The ground truth fed back scores 1.0 on dojo's profile **as it is** and on each subclass's
+effective schema (core v3), with verified precision 1.0
+(`tests/test_mailroom_dojo.py::test_correspondence_scores_perfectly_on_dojos_profile_and_schemas`),
+and the Hub and split importers accept the stream with nothing refused.
+
+The asks:
+
+1. Re-run field admission for correspondence `demand_amount`, `urgency`, `action_items` and
+   `additional_recipients` with the synthetic stratum (item 4's tier ruling decides whether it
+   counts as gold).
+2. Calibrate the correspondence specialist's thresholds per subclass on the `calibration` set,
+   and report the `heldout` set separately, including the held-out-only forwarded layout.
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the

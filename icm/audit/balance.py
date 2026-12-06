@@ -27,6 +27,10 @@ from typing import Any
 
 from ..classes import REGISTRY, spec_for
 
+#: The config block whose stream writes every emitted subclass of a class. A class written only in
+#: passing (correspondence from the other bin's boundary pairs) binds only the subclasses it wrote.
+STREAM_OF_CLASS = {"correspondence": "correspondence_mail", "other": "other_mail"}
+
 #: The set a document of a dataset without experiment sets is counted under: its Hub split.
 UNASSIGNED = "unassigned:{split}"
 
@@ -81,9 +85,14 @@ def coverage(dataset: str | Path, baseline: str | Path | None = None, *, floor: 
     base = _cells(_read(Path(baseline))) if baseline else Counter()
     sets = sorted({s for _, _, s in ours} | {s for _, _, s in base})
     pairs = sorted({(c, sc) for c, sc, _ in ours} | {(c, sc) for c, sc, _ in base})
-    # A class this generator writes is checked on every subclass it writes, present or not.
+    # A class this generator writes is checked on every subclass its stream writes, present or not.
+    config = json.loads((dataset / "manifest.json").read_text()).get("config", {})
+    bound: dict[str, set[str]] = {}
     for key in sorted({c for c, _, _ in ours} & set(REGISTRY)):
-        pairs = sorted(set(pairs) | {(key, sc) for sc in spec_for(key).emitted_subclasses})
+        stream = STREAM_OF_CLASS.get(key)
+        bound[key] = (set(spec_for(key).emitted_subclasses) if stream is None or config.get(stream)
+                      else {sc for c, sc, _ in ours if c == key})
+        pairs = sorted(set(pairs) | {(key, sc) for sc in bound[key]})
     our_sets = {s for _, _, s in ours}
     table = []
     failures: list[str] = []
@@ -93,7 +102,7 @@ def coverage(dataset: str | Path, baseline: str | Path | None = None, *, floor: 
             table.append({"doc_class": cls, "subclass": sub, "set": name, "baseline": b, "generated": g,
                           "total": b + g})
             # A floor binds the subclasses and sets this dataset writes, never the corpus alone.
-            written = cls in REGISTRY and any(c == cls for c, _, _ in ours) and sub in spec_for(cls).emitted_subclasses
+            written = sub in bound.get(cls, ())
             if floor and written and name in our_sets and b + g < floor:
                 failures.append(f"{cls}/{sub or '-'} in {name}: {b + g} < floor {floor}")
     found = evidence(dataset)

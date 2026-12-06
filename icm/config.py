@@ -49,6 +49,36 @@ class OtherMailConfig(BaseModel):
         return {k: w for k, w in sorted(v.items()) if w > 0}
 
 
+#: The correspondence stream's default scenario mix (``icm.mail.correspondence.SCENARIOS``):
+#: each of the nine subclasses gets the same expected share (3 in 20 documents).
+DEFAULT_CORRESPONDENCE_SCENARIOS = {
+    "vendor_dispute": 1.0, "kickoff": 1.0, "policy_change": 1.0, "launch": 1.0, "courtesy": 3.0,
+    "single_letter": 2.0, "single_demand": 2.0, "single_attorney_demand": 2.0, "single_memo": 1.0,
+    "single_meeting": 2.0, "single_notice": 2.0, "single_press": 2.0,
+}
+
+
+class CorrespondenceMailConfig(BaseModel):
+    """Typed correspondence for all nine subclasses, as threads (``icm.mail.correspondence``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: How many correspondence matters (threads) to write beside the claims.
+    n_matters: int = Field(default=0, ge=0, le=MAX_CLAIMS)
+    #: Relative share of each scenario; a scenario left out is never drawn.
+    scenario_weights: dict[str, float] = dict(DEFAULT_CORRESPONDENCE_SCENARIOS)
+
+    @field_validator("scenario_weights")
+    @classmethod
+    def _scenarios(cls, v: dict[str, float]) -> dict[str, float]:
+        unknown = sorted(set(v) - set(DEFAULT_CORRESPONDENCE_SCENARIOS))
+        if unknown:
+            raise ValueError(f"unknown scenarios {unknown}; known: {sorted(DEFAULT_CORRESPONDENCE_SCENARIOS)}")
+        if any(not math.isfinite(w) or w < 0 for w in v.values()) or not sum(v.values()) > 0:
+            raise ValueError("scenario weights must be finite, not negative, with a positive total")
+        return {k: w for k, w in sorted(v.items()) if w > 0}
+
+
 class GenConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -98,6 +128,8 @@ class GenConfig(BaseModel):
     splits: SplitConfig | None = None
     #: Non-claim mail for the ``other`` bin, beside the claims (``icm.mail.other``).
     other_mail: OtherMailConfig | None = None
+    #: Typed correspondence, all nine subclasses as threads (``icm.mail.correspondence``).
+    correspondence_mail: CorrespondenceMailConfig | None = None
 
     @field_validator("lob_weights")
     @classmethod
