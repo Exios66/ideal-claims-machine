@@ -372,3 +372,46 @@ def test_the_specialists_are_dojos():
             assert spec.specialist in text, spec.key
         else:
             assert spec.specialist not in text, f"{spec.key} is registered upstream now: copy dojo's spec"
+
+
+# --- the Digital Forensics Expert: perfect answers on the proposed attachment/core.v1 ---------
+
+
+def test_dfe_expectations_score_perfectly_under_dojo(tmp_path):
+    """dojo has not registered the DFE: its scorer reads the profile with the proposed
+    ``attachment`` class added (the handoff's request), and every expected answer scores 1.0
+    with every key fact found verbatim by dojo's audit."""
+    dojo_profile = pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
+    from mailroom_dojo.field_scoring import score_extraction
+
+    from icm.classes import attachment as spec
+    from icm.export.dfe import scored_fields
+
+    scoring = _yaml(CLIENT / "scoring.yaml")
+    assert "attachment" not in {c["key"] for c in scoring["classes"]}, "registered upstream: copy dojo's class"
+    kinds = list(spec.ATTACHMENT_KINDS)
+    scoring["classes"].append({
+        "key": "attachment", "status": "live", "subclasses": {"tokens": kinds, "fold": "allowed_set"},
+        "fields": {"attachment_kind": {"type": "label", "vocabulary": {"tokens": kinds, "fold": "allowed_set"}},
+                   "key_facts": spec.FIELD_TYPES["key_facts"], "flags": spec.FIELD_TYPES["flags"],
+                   "disposition": {"type": "label", "vocabulary": {"tokens": list(spec.DISPOSITIONS), "fold": "exact"}}},
+    })
+    import yaml
+
+    (tmp_path / "scoring.yaml").write_text(yaml.safe_dump(scoring), encoding="utf-8")
+    profile = dojo_profile.load_scoring_profile(tmp_path / "scoring.yaml")
+    assert profile.field_types("attachment") == dict(spec.FIELD_TYPES)
+
+    data = tmp_path / "data"
+    write_dataset(GenConfig(n_claims=60, seed=23, lob_weights=ALL_LINES, file_defect_rate=0.6), data)
+    text = {r["filename"]: r["doc_text"] for r in map(json.loads, (data / "default.jsonl").read_text().splitlines())}
+    kinds_seen, dispositions = set(), set()
+    for row in map(json.loads, (data / "dfe.jsonl").read_text().splitlines()):
+        truth = scored_fields(row)
+        result = score_extraction(profile, "attachment", truth, truth, doc_text=text[row["filename"]],
+                                  subclass=row["attachment_kind"])
+        assert result.overall_score == 1.0, (row["filename"], result.field_scores)
+        assert result.audit_support["verified_precision"] == 1.0, row["filename"]
+        kinds_seen.add(row["attachment_kind"])
+        dispositions.add(row["disposition"])
+    assert kinds_seen == set(kinds) and set(spec.DISPOSITIONS) <= dispositions
