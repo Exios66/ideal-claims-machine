@@ -62,9 +62,14 @@ def _row(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def export_hub(dataset: str | Path, out_dir: str | Path) -> dict[str, Any]:
+def export_hub(dataset: str | Path, out_dir: str | Path, *, bundles: bool = False) -> dict[str, Any]:
     """Write the Hub layout of ``dataset`` to ``out_dir``; return a summary. Refuses a dataset
-    that does not pass ``icm audit``: dojo would import its rows as labels."""
+    that does not pass ``icm audit``: dojo would import its rows as labels.
+
+    With ``bundles``, the rows are the claim packages (``bundles_default.jsonl`` and
+    ``bundles_ground_truth.jsonl``) instead of the single documents: the same layout, so dojo's
+    importer reads a packaged set as its own dataset revision, never mixed with the documents
+    it repeats."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -75,9 +80,12 @@ def export_hub(dataset: str | Path, out_dir: str | Path) -> dict[str, Any]:
     if findings:
         raise SystemExit(f"{dataset}: {len(findings)} audit finding(s); first: {findings[0]}")
     manifest = json.loads((dataset / "manifest.json").read_text())
-    truth = [_row(r) for r in _read(dataset / "ground_truth.jsonl")]
+    prefix = "bundles_" if bundles else ""
+    if bundles and not (dataset / "bundles_ground_truth.jsonl").exists():
+        raise SystemExit(f"{dataset}: no claim packages (the config's bundles is empty)")
+    truth = [_row(r) for r in _read(dataset / f"{prefix}ground_truth.jsonl")]
     split_of = {r["filename"]: r["split"] for r in truth}
-    rows = {"default": [_row(r) for r in _read(dataset / "default.jsonl")], "ground_truth": truth}
+    rows = {"default": [_row(r) for r in _read(dataset / f"{prefix}default.jsonl")], "ground_truth": truth}
 
     hashes: dict[str, str] = {}
     counts: dict[str, int] = {}
@@ -94,7 +102,7 @@ def export_hub(dataset: str | Path, out_dir: str | Path) -> dict[str, Any]:
 
     width = max(len(k) for k in ("name", "generator", "config", "rows", "sha256", "built_from"))
     lines = [
-        f"{'name'.ljust(width)} : {manifest['dataset_name']}",
+        f"{'name'.ljust(width)} : {manifest['dataset_name']}{' (claim packages)' if bundles else ''}",
         f"{'generator'.ljust(width)} : ideal-claims-machine {manifest['generator_version']}",
         f"{'config'.ljust(width)} : seed {manifest['config']['seed']}, as of {manifest['config']['as_of_date']}",
         f"{'rows'.ljust(width)} : {len(truth)}",
