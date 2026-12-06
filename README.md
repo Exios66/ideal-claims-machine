@@ -194,6 +194,10 @@ agreement of the two derivations over 10,000 claims, byte-for-byte determinism, 
 contract, the packet planner's rules and the labels on every document kind, coverage, and (with
 the `render` extra) the PDF and page-image renditions.
 
+This repository does not use GitHub Actions. `scripts/check.sh` runs the full verification
+locally: the test suite, then the smoke, phase 3, text-grade, rendered-sample and scanned-grade
+sets, each generated twice, diffed for byte-identical output and audited.
+
 ### Checked against mailroom-dojo
 
 `Exios66/mailroom-dojo` is the source of truth for the schema and the scoring (its ADR-0009);

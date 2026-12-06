@@ -816,7 +816,7 @@ Each phase ends with something usable by the mailroom team.
 
 | Phase | Delivers | Done when |
 |---|---|---|
-| 0 Foundations | Repo skeleton, config, seeding, CLI, CI, pinned contract versions | `icm generate --config configs/smoke.yaml --out out/smoke` runs and is deterministic |
+| 0 Foundations | Repo skeleton, config, seeding, CLI, local checks (`scripts/check.sh`; no GitHub Actions), pinned contract versions | `icm generate --config configs/smoke.yaml --out out/smoke` runs and is deterministic |
 | 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows run through the frozen sandbox and score 1.0 against themselves; mailroom-dojo module planned |
 | 2 World + rules | World sampler, rule engine with reason codes, defect registry, double derivation for auto, property and liability | Invariant and double-derivation tests pass over 10k claims |
 | 3 First claim files, three renditions | Render engine (layout → PDF, page images, text) and templates for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement; plus the core attachments (police report, medical bill, estimate, receipt, cover letter); claim packages | A balanced set covering every `claim_type`, determination and intent value exists as PDF, clean image and clean text; text rows and packages scored and imported in mailroom-dojo; contact sheets reviewed for likeness. **Built**, except the health line and the frozen-sandbox baseline run, which is superseded by mailroom-dojo as the scorer and stays open only as an optional comparison |
