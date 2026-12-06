@@ -441,6 +441,7 @@ def _with_proposed_classes(tmp_path):
 
 
 def test_other_bin_scores_perfectly_under_dojo(tmp_path):
+    pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
     from mailroom_dojo.field_scoring import score_extraction
 
     from icm.classes import spec_for
@@ -471,8 +472,8 @@ def test_foreign_documents_and_panning_seeds_score_perfectly_under_dojo(tmp_path
     """Unrelated mail in a claim's envelope and other documents inside threads: class ``other``
     wherever they arrive, scored 1.0 on the profile with the proposed class, and imported with
     nothing refused."""
+    pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
     from mailroom_dojo.field_scoring import score_extraction
-    from mailroom_labels.importers.hub import build_hub
 
     from icm.classes.registry import OTHER
     from icm.config import CorrespondenceMailConfig
@@ -497,6 +498,7 @@ def test_foreign_documents_and_panning_seeds_score_perfectly_under_dojo(tmp_path
         groups.add(ext[row["filename"]]["expectations"]["calibration_group"])
     assert groups == {"foreign_document", "panning_seed"}
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
+    hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
     from mailroom_labels.profile import load_profile
 
     layout = tmp_path / "hub-layout"
@@ -504,7 +506,7 @@ def test_foreign_documents_and_panning_seeds_score_perfectly_under_dojo(tmp_path
     pins = {"0" * 40: {p.relative_to(layout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                        for p in layout.rglob("*") if p.is_file()}}
     profile_path = CLIENT / "profile.yaml"
-    built = build_hub(
+    built = hub.build_hub(
         tmp_path / "snapshot", dataset_dir=layout, default_dir=layout, profile=load_profile(profile_path),
         profile_sha256=hashlib.sha256(profile_path.read_bytes()).hexdigest(),
         repository=contract.SOURCE_CORPUS, revision="0" * 40, pins=pins,

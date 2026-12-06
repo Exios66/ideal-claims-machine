@@ -166,6 +166,22 @@ def test_the_audit_catches_a_package_that_drops_its_foreign_document(dataset, tm
     assert any("foreign document" in f and "not listed" in f for f in findings), findings
 
 
+def test_the_audit_catches_a_foreign_document_listed_twice(dataset, tmp_path):
+    import shutil
+
+    broken = tmp_path / "broken"
+    shutil.copytree(dataset, broken)
+    packages = _read(dataset / "packages.jsonl")
+    entry = next(e for p in packages for e in p.get("foreign", []))
+    # Listed again under another claim file: its own listing still matches, the copy must not pass.
+    other = next(p for p in packages if entry not in p.get("foreign", []))
+    other["foreign"] = [*other.get("foreign", []), entry]
+    (broken / "packages.jsonl").write_text(
+        "".join(json.dumps(p, ensure_ascii=False, sort_keys=True) + "\n" for p in packages))
+    findings = audit(broken)
+    assert f"{entry['document_id']}: foreign document listed 2 times in packages" in findings, findings
+
+
 @pytest.mark.parametrize("bad", [{"foreign_document_rate": 1.5}, {"foreign_document_rate": -0.1}])
 def test_bad_foreign_rates_are_refused(bad):
     with pytest.raises(ValidationError):

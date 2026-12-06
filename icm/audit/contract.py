@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -517,6 +518,9 @@ def _audit_foreign(packages: list[dict[str, Any]], truth: list[dict[str, Any]],
     of the claim file whose envelope it arrived in."""
     findings: list[str] = []
     listed = {m["document_id"]: (p["matter_id"], m) for p in packages for m in p.get("foreign", [])}
+    # Each is listed once: a second listing, in its own package or another, is a finding.
+    times = Counter(m["document_id"] for p in packages for m in p.get("foreign", []))
+    findings += [f"{doc}: foreign document listed {n} times in packages" for doc, n in sorted(times.items()) if n > 1]
     sets = {r["matter_id"]: extended.get(r["filename"], {}).get("set") for r in truth if r["group_role"] == "claim_form"}
     arrived = {}
     for row in truth:
