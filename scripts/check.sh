@@ -43,6 +43,9 @@ echo "== content noise, alone and under T3: deterministic, conforms"
 twice content --config configs/smoke.yaml --content-noise-rate 0.4
 twice content-t3 --config configs/smoke.yaml --content-noise-rate 0.4 --text-grade T3
 
+echo "== claim-file defects (conflicting, stray, duplicate attachments): deterministic, conform"
+twice filedefects --config configs/phase3.yaml --n-claims 80 --file-defect-rate 0.6
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null
