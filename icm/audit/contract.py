@@ -45,6 +45,7 @@ def audit(dataset_dir: str | Path) -> list[str]:
         findings.append("default.jsonl and ground_truth.jsonl do not hold the same documents")
 
     by_matter: dict[str, list[dict[str, Any]]] = {}
+    labelled: dict[str, dict[str, Any]] = {}
     for row in truth:
         name = row["filename"]
         where = f"{name}: "
@@ -53,7 +54,15 @@ def audit(dataset_dir: str | Path) -> list[str]:
             findings.append(where + "no document text")
             continue
         gt = row["gt_fields"]
-        presence = json.loads(gt["gt_presence"])
+        try:
+            presence = json.loads(gt["gt_presence"])
+            native = mailroom.decode_gt_fields(gt)
+        except (KeyError, TypeError, ValueError) as err:
+            findings.append(where + f"gt_fields do not decode: {err}")
+            continue
+        if not isinstance(presence, dict):
+            findings.append(where + "gt_presence is not a mapping of field to code")
+            continue
 
         if row["document_id"] != mailroom.document_id(name):
             findings.append(where + "document_id does not follow the mailroom rule")
@@ -61,12 +70,13 @@ def audit(dataset_dir: str | Path) -> list[str]:
             findings.append(where + "split does not follow the md5(filename) rule")
         if row["content_sha256"] != mailroom.content_sha256(text):
             findings.append(where + "content_sha256 does not match the text")
+        if row["normalized_text_sha256"] != mailroom.normalized_text_sha256(text):
+            findings.append(where + "normalized_text_sha256 does not match the text")
         if row["expected"] != contract.DOC_TYPE:
             findings.append(where + f"expected class is {row['expected']!r}")
         if row["expected_subclass"] not in (*contract.KNOWN_SUBCLASSES, *contract.NEW_SUBCLASSES):
             findings.append(where + f"unknown subclass {row['expected_subclass']!r}")
 
-        native = mailroom.decode_gt_fields(gt)
         try:
             ClaimExtraction.model_validate(native)
         except ValidationError as err:
@@ -97,6 +107,7 @@ def audit(dataset_dir: str | Path) -> list[str]:
                         findings.append(where + f"{field} entry {piece!r} is not text")
                     elif piece not in text:
                         findings.append(where + f"{field} entry {piece[:40]!r} is not in the text verbatim")
+        labelled[name] = native
         by_matter.setdefault(row["matter_id"], []).append(row)
 
     ids = {r["document_id"] for r in truth}
@@ -106,12 +117,24 @@ def audit(dataset_dir: str | Path) -> list[str]:
             if set(row["related_document_ids"]) != siblings or not siblings <= ids:
                 findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
 
+    determinations: dict[str, str] = {}
     for line in _read(root / "claims.jsonl"):
         again = rederive(line["claim"])
         decision = line["decision"]
+        determinations[line["claim"]["claim_id"]] = again["determination"]
         if (again["determination"], again["reasons"], again["payable_cents"]) != (
                 decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
             findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
+
+    # A letter's determination label is the claim's re-derived determination, not just a valid word.
+    for row in truth:
+        label = labelled.get(row["filename"], {}).get("coverage_determination")
+        if label is None:
+            continue
+        claim_id = default.get(row["filename"], {}).get("metadata", {}).get("icm_claim_id")
+        if determinations.get(claim_id) != label:
+            findings.append(f"{row['filename']}: coverage_determination {label!r} is not the claim's "
+                            f"re-derived determination {determinations.get(claim_id)!r}")
     return findings
 
 

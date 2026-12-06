@@ -74,8 +74,8 @@ two derivations over 10,000 claims, byte-for-byte determinism, and the export co
 `tests/test_dojo_scoring.py` feeds the ground truth to `llm-dojo-scoring` as a prediction
 and requires a score of 1.0. It needs a checkout of that repository: set
 `ICM_DOJO_SCORING_SRC` to the directory containing `llm_dojo_scoring/` and install
-`structlog python-dateutil jellyfish`. It is skipped otherwise; CI fetches the pinned
-commit and runs it.
+`structlog python-dateutil jellyfish`. It is skipped otherwise. This repository has no CI, so
+run it locally with the checkout before a release.
 
 ## Synthetic data
 

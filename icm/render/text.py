@@ -40,6 +40,16 @@ class TextBuilder:
         self.printed.setdefault(name, []).append(text)
         return self.add(text)
 
+    @property
+    def length(self) -> int:
+        return self._length
+
+    def span_from(self, name: str, start: int) -> "TextBuilder":
+        """Record everything appended since ``start`` as a printed occurrence of field ``name``."""
+        self.spans.setdefault(name, []).append((start, self._length))
+        self.printed.setdefault(name, []).append(self.text()[start:])
+        return self
+
     def line(self, text: str = "") -> "TextBuilder":
         return self.add(text + "\n")
 
@@ -174,7 +184,9 @@ def determination_letter(claim: Claim, decision: Decision) -> DocumentLabel:
     b.line(f"We have reviewed the {line.title.lower()} claim reported for the following loss:")
     b.field("damages_description", claim.loss.description).line()
     b.line()
-    b.add("Coverage Determination: ").field("coverage_determination", title).line()
+    # The whole line is the first checklist entry; the title alone is the determination.
+    start = b.length
+    b.add("Coverage Determination: ").field("coverage_determination", title).span_from("claim_checklist", start).line()
     b.add("Amount Claimed: ").field("claimed_amount", money(claim.claimed_cents)).line()
 
     checklist = [f"Coverage Determination: {title}"]
