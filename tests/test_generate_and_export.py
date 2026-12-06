@@ -135,3 +135,70 @@ def test_audit_flags_an_undecided_label(cfg, tmp_path):
     lines[0] = json.dumps(row, ensure_ascii=False, sort_keys=True)
     path.write_text("".join(line + "\n" for line in lines))
     assert any("without a decided label" in f for f in audit(tmp_path))
+
+
+def _edit_first_truth_row(root: Path, edit) -> None:
+    path = root / "ground_truth.jsonl"
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    edit(row)
+    lines[0] = json.dumps(row, ensure_ascii=False, sort_keys=True)
+    path.write_text("".join(line + "\n" for line in lines))
+
+
+def test_claim_level_documents_carry_the_core_v4_fields(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    rows = [json.loads(line) for line in (tmp_path / "ground_truth.jsonl").read_text().splitlines()]
+    assert {r["group_role"] for r in rows} <= set(contract.CLAIM_LEVEL_ROLES)
+    for row in rows:
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        assert all(presence[f] == "populated" for f in contract.CORE_FIELDS), row["filename"]
+
+    def drop_date_filed(row):
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        presence["date_filed"] = "schema_documented_absence"
+        row["gt_fields"]["gt_presence"] = json.dumps(presence, sort_keys=True)
+        row["gt_fields"]["date_filed"] = ""
+
+    _edit_first_truth_row(tmp_path, drop_date_filed)
+    assert any("lacks core v4 fields: ['date_filed']" in f for f in audit(tmp_path))
+
+
+def test_subclasses_never_use_a_cms_source_table(cfg, tmp_path):
+    assert not set(contract.SUBCLASS_BY_LINE.values()) & set(contract.CMS_SOURCE_TABLES)
+    write_dataset(cfg, tmp_path)
+    _edit_first_truth_row(tmp_path, lambda row: row.update(expected_subclass="carrier"))
+    assert any("is a CMS source table" in f for f in audit(tmp_path))
+
+
+def test_hub_export_layout(cfg, tmp_path):
+    import pytest
+
+    pq = pytest.importorskip("pyarrow.parquet", reason="pyarrow not installed (the [hub] extra)")
+    from icm.export.hub import SPLITS, export_hub, shard_path
+
+    write_dataset(cfg, tmp_path / "data")
+    summary = export_hub(tmp_path / "data", tmp_path / "hub")
+    export_hub(tmp_path / "data", tmp_path / "hub2")
+    files = sorted(p.relative_to(tmp_path / "hub").as_posix() for p in (tmp_path / "hub").rglob("*") if p.is_file())
+    assert files == sorted(["manifest.txt", *(shard_path(c, s) for c in ("default", "ground_truth") for s in SPLITS)])
+    for rel in files:
+        assert (tmp_path / "hub" / rel).read_bytes() == (tmp_path / "hub2" / rel).read_bytes(), rel
+    manifest = (tmp_path / "hub" / "manifest.txt").read_text()
+    for rel in files[1:]:
+        assert f"  {rel}  {hashlib.sha256((tmp_path / 'hub' / rel).read_bytes()).hexdigest()}" in manifest
+    truth = pq.read_table(tmp_path / "hub" / shard_path("ground_truth", "train")).to_pylist()
+    assert all(r["split"] == "train" and json.loads(r["gt_fields"])["gt_presence"] for r in truth)
+    assert sum(summary["shards"].values()) == 2 * summary["rows"]
+
+
+def test_hub_export_refuses_a_dataset_that_fails_the_audit(cfg, tmp_path):
+    import pytest
+
+    pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
+    from icm.export.hub import export_hub
+
+    write_dataset(cfg, tmp_path / "data")
+    _edit_first_truth_row(tmp_path / "data", lambda row: row.update(expected_subclass="carrier"))
+    with pytest.raises(SystemExit, match="audit finding"):
+        export_hub(tmp_path / "data", tmp_path / "hub")

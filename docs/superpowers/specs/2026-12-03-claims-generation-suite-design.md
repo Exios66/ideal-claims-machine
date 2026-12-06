@@ -6,6 +6,14 @@
 `llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`
 (mailroom-dataset v9.3), `Exios66/mailroom-dojo` @ `bbe0d05` (the lean rewrite workspace)
 
+> **Superseded scorer (2026-12-06).** mailroom-dojo is the source of truth for schemas and
+> scoring; `llm-dojo-scoring` is superseded and its schemas are not what the mailroom requires.
+> Wherever this spec names `llm-dojo-scoring` as the scorer or a dependency, read
+> mailroom-dojo @ `159500e`: the `insurance_claim` class of
+> `config/clients/mailroom-dataset/scoring.yaml`, the `insurance_claim/core@v4` extraction
+> schema, `mailroom_dojo.field_scoring` and the Hub importer. See `icm/schema/contract.py` and
+> `tests/test_mailroom_dojo.py`.
+
 Revision 2 replaces the assumed schema, label format and scorer of revision 1 with the ones
 the mailroom already uses, and reorders the build around the gaps measured in the current
 corpus (section 3). Revision 3 records two decisions (section 10a): output is a separate

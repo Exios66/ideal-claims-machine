@@ -109,7 +109,7 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "prompt": "",
             "split": split_of(filename),
             "expected": contract.DOC_TYPE,
-            "expected_subclass": claim.lob,
+            "expected_subclass": contract.subclass_for(claim.lob),
             "gt_fields": encode_gt_fields(doc),
             "document_id": doc_id,
             "content_sha256": content_sha256(doc.doc_text),

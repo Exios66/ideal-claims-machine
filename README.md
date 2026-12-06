@@ -71,11 +71,39 @@ Defect kinds: `loss_before_inception`, `loss_after_expiration`,
 `pytest` covers world invariants, each defect breaking exactly its rule, agreement of the
 two derivations over 10,000 claims, byte-for-byte determinism, and the export contract.
 
-`tests/test_dojo_scoring.py` feeds the ground truth to `llm-dojo-scoring` as a prediction
-and requires a score of 1.0. It needs a checkout of that repository: set
-`ICM_DOJO_SCORING_SRC` to the directory containing `llm_dojo_scoring/` and install
-`structlog python-dateutil jellyfish`. It is skipped otherwise; CI fetches the pinned
-commit and runs it.
+### Checked against mailroom-dojo
+
+`Exios66/mailroom-dojo` is the source of truth for the schema and the scoring (its ADR-0009);
+`llm-dojo-scoring` is superseded and no longer used here. `icm/schema/contract.py` pins the
+dojo commit the contract was read from, and `tests/test_mailroom_dojo.py` checks it:
+
+- field types, label vocabularies, subclass tokens and the CMS source tables equal the
+  `insurance_claim` class of dojo's mailroom-dataset scoring profile;
+- the seven `insurance_claim/core@v4` fields are the ones every claim form and letter must
+  value (`icm audit` enforces it on every row);
+- the ground truth fed back as a prediction scores 1.0 under dojo's own scorer, on the
+  profile and on the core v4 schema, with every value found in the text;
+- `icm export-hub` output imports through dojo's Hub importer with no row refused, no label
+  left unlabelled and every text verified.
+
+To run it, clone mailroom-dojo at the pinned commit, install its packages, and point
+`ICM_MAILROOM_DOJO_SRC` at the checkout (the tests skip otherwise):
+
+```bash
+pip install -e ".[dev,hub]" -e "$DOJO/packages/common" -e "$DOJO/packages/dojo" -e "$DOJO/packages/record" -e "$DOJO/packages/labels"
+```
+
+```bash
+ICM_MAILROOM_DOJO_SRC="$DOJO" pytest -rs tests/test_mailroom_dojo.py
+```
+
+### Hub layout for dojo
+
+`icm export-hub <dataset> --out <dir>` writes a dataset that passes `icm audit` in the
+layout dojo's Hub importer reads: `manifest.txt` with a `sha256 :` block and
+`parquet/{default,ground_truth}/{train,test}/` shards (needs the `hub` extra). What dojo
+must still add before it scores these rows by subclass is listed in
+`docs/handoff/mailroom-dojo-requirements.md`.
 
 ## Synthetic data
 
