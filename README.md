@@ -389,6 +389,41 @@ correspondence=0.9`, the most specific key winning). `configs/splits.yaml` is an
 `scripts/check.sh` checks its floors with `icm coverage`. Synthetic documents add to the corpus;
 they never replace real ones.
 
+## Releases
+
+A release is a generated set captured so that anyone can regenerate it and prove they got the same
+bytes. `releases/<name>/` holds its config, `release.json` and `DATASET_CARD.md`; the data itself is
+regenerated, not committed.
+
+```bash
+icm release build releases/ideal-claims-mailroom-v1/config.yaml \
+    --out out/releases/ideal-claims-mailroom-v1 --record releases/ideal-claims-mailroom-v1
+icm release verify releases/ideal-claims-mailroom-v1/release.json             # data: text only, any machine
+icm release verify releases/ideal-claims-mailroom-v1/release.json --renders   # and the PDFs
+icm release verify releases/ideal-claims-mailroom-v1/release.json --data DIR  # a copy you already have
+```
+
+`build` refuses uncommitted changes under `icm/` (or `pyproject.toml`) and a dataset `icm audit`
+faults. It records the generator's commit and the tree of `icm/`, the config text and its sha256,
+the Python, Playwright and Chromium versions, the mailroom contract pin, every file's sha256 and
+size, counts per class, subclass and set, and two digests:
+
+- **data** (rows, labels, claims, expectations, set assignments): these depend only on the
+  generator and the config, so a text-only regeneration on any machine reproduces them exactly;
+- **renderer-dependent** (PDFs, claim files, `renditions.jsonl`, the page ranges in
+  `bundles.jsonl`, and `manifest.json`, which hashes them): these also need the same Chromium.
+
+`--dojo <mailroom-dojo checkout>` also imports the set with dojo's own Hub importer and role parser
+(single documents and claim packages; every field parsed, every text verified, every role placed)
+and records that commit as `validated_against`. Nothing reads the clock: two builds of one commit
+and config write the same `release.json`. A release is regenerated from its own commit
+(`git checkout <commit>`); later generator changes may change its bytes, and `scripts/check.sh`
+says whether the current generator still reproduces each release.
+
+| Release | Config | Documents | Data digest |
+|---|---|---|---|
+| `ideal-claims-mailroom-v1` | the balance set with PDFs | see its card | see its card |
+
 ## Fill noise
 
 `fill_noise_rate` (needs the `pdf` rendition) is the chance that a document the claimant sent

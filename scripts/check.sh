@@ -98,4 +98,17 @@ for grade in Q3 Q5; do
   twice "$grade" --config configs/smoke.yaml --n-claims 4 --renditions text,pdf,png --image-grade "$grade"
 done
 
+echo "== releases: a small one builds and regenerates exactly; does this generator still reproduce each committed release?"
+icm release build tests/data/release-smoke.yaml --out "$out/release-smoke" --allow-dirty >/dev/null
+icm release verify "$out/release-smoke/release.json" >/dev/null
+icm release verify "$out/release-smoke/release.json" --data "$out/release-smoke" >/dev/null
+for rel in releases/*/release.json; do
+  [ -e "$rel" ] || continue
+  if icm release verify "$rel" >"$out/$(basename "$(dirname "$rel")").verify.json"; then
+    echo "   $rel: the data regenerates exactly"
+  else  # not a failure: a release is regenerated from its own commit, named in release.json
+    echo "   $rel: this generator no longer reproduces its data (regenerate it from its commit; see the report in $out)"
+  fi
+done
+
 echo "all checks passed"
