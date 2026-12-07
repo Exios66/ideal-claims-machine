@@ -100,5 +100,7 @@ def test_an_organization_prints_one_letterhead_address(docs):
 
 
 def test_a_name_ending_in_a_full_stop_gets_no_second_one(docs):
-    for row, _ in docs:
+    for row, e in docs:
+        if e.get("doc_kind") == "blank_or_illegible":  # a scribble of random punctuation, dots and all
+            continue
         assert not re.search(r"[^.]\.\.(?!\.)", row["doc_text"]), row["filename"]

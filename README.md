@@ -420,9 +420,12 @@ and config write the same `release.json`. A release is regenerated from its own 
 (`git checkout <commit>`); later generator changes may change its bytes, and `scripts/check.sh`
 says whether the current generator still reproduces each release.
 
-| Release | Config | Documents | Data digest |
+| Release | What | Documents | Data digest |
 |---|---|---|---|
-| `ideal-claims-mailroom-v1` | the balance set with PDFs | see its card | see its card |
+| [`ideal-claims-mailroom-v1`](releases/ideal-claims-mailroom-v1/DATASET_CARD.md) | the balance set with PDFs, split `icm-v1` | 4,092: 1,812 in 300 claim files, 1,626 correspondence, 654 `other` | `c470c166fe5c…` |
+
+Its data is 34 MB and regenerates in seconds; with its PDFs it is about 490 MB and takes about two
+minutes. It was validated against mailroom-dojo `staging` (`e69dd93`).
 
 ## Fill noise
 
