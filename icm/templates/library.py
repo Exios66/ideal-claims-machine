@@ -26,7 +26,7 @@ from ..rng import substream
 from ..schema.labels import DocumentLabel
 from ..schema.world import Attachment, Claim
 from ..world import reference as ref
-from ..world.sampler import _person
+from ..world.sampler import _person, booked_on
 from . import attachments
 from .attachments import _base_values, _items_table
 
@@ -144,8 +144,8 @@ def _articles_for(description: str) -> tuple[str, ...]:
 def contents_inventory(claim: Claim, attachment: Attachment) -> Rendered:
     """The claimant's list of lost or damaged articles, with age and value."""
     rng = _rng(claim, "contents_inventory")
+    # Only lost or stolen contents: ``settle`` sends an inventory only with a claim that has some.
     items = [i for i in claim.line_items if "content" in i.description.lower() or "stolen" in i.description.lower()]
-    items = items or claim.line_items
     d = Doc("contents_inventory", "form", title="Contents Inventory")
     d.issuer = claim.insured.name
     d.line("PERSONAL PROPERTY INVENTORY", role="title")
@@ -235,7 +235,7 @@ def travel_itinerary(claim: Claim, attachment: Attachment) -> Rendered:
     d.blank()
     d.kv("Booking Reference", booking)
     d.kv("Traveler", F("insured_party", claim.insured.name))
-    d.kv("Booked On", claim.policy.effective.isoformat())
+    d.kv("Booked On", booked_on(claim).isoformat())
     d.blank()
     trip = d.section("Itinerary:", kind="list")
     segments = [f"{depart}  {carrier} {rng.randint(100, 2999)}  {home} to {away}"]
@@ -560,7 +560,8 @@ def death_certificate(claim: Claim, attachment: Attachment) -> Rendered:
     office = f"{county} Office of Vital Records"
     registrar = _person(rng)
     number = f"DC-{claim.loss.date_of_loss.year}-{rng.randint(100000, 999999)}"
-    registered = claim.loss.date_of_loss + timedelta(days=rng.randint(2, 6))
+    # Registered before the claim that encloses a certified copy was filed.
+    registered = min(claim.loss.date_of_loss + timedelta(days=rng.randint(2, 6)), claim.date_filed)
     manner = {"natural_causes": "Natural", "accidental_death": "Accident", "suicide_exclusion_period": "Suicide",
               "hazardous_aviation": "Accident"}.get(claim.loss.peril, "Pending investigation")
     d = Doc("death_certificate", "form", title="Certificate of Death")

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 from ..world import reference as ref
-from ..world.sampler import _address, _person
+from ..world.sampler import _AREA_CODES, _address, _person
 
 VENDOR_STEMS = ("Copperline", "Bramblewood", "Northgate", "Saltgrass", "Ironleaf", "Larkmoor", "Quillfield",
                 "Tidewell", "Ashgrove", "Kestrel Bay", "Mosshollow", "Pinecrest Ridge")
@@ -38,7 +38,8 @@ class Org:
 
 
 def _phone(rng: random.Random) -> str:
-    return f"({rng.randint(201, 989)}) {rng.randint(200, 989)}-{rng.randint(0, 9999):04d}"
+    """A number in the range reserved for fiction (555-0100 to 555-0199): never one a reader can dial."""
+    return f"({rng.choice(_AREA_CODES)}) 555-01{rng.randint(0, 99):02d}"
 
 
 def org(rng: random.Random, name: str) -> Org:

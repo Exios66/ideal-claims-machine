@@ -13,7 +13,15 @@ from datetime import timedelta
 
 from ..schema.world import Claim, Defect, LineItem
 from ..world import reference as ref
-from ..world.sampler import assign_report_number, build_attachments, build_items, optional_kinds, place_of_death
+from ..world.sampler import (
+    assign_report_number,
+    build_attachments,
+    build_items,
+    is_contents,
+    optional_kinds,
+    place_of_death,
+    settle,
+)
 
 Injector = Callable[[Claim, random.Random], tuple[list[str], str]]
 
@@ -118,7 +126,9 @@ def item_not_covered(claim: Claim, rng: random.Random):
 
 
 def below_deductible(claim: Claim, rng: random.Random):
-    first = claim.line_items[0]
+    # The one item kept: lost contents when the claim lists them in an inventory, so it still has articles.
+    first = next((i for i in claim.line_items if is_contents(i.description)), claim.line_items[0]) \
+        if any(a.kind == "contents_inventory" for a in claim.attachments) else claim.line_items[0]
     deductible = claim.policy.coverage.deductible_cents
     first.amount_cents = rng.randint(deductible * 4 // 10, deductible)
     claim.line_items = [first]
@@ -152,6 +162,7 @@ def applicable(claim: Claim) -> list[str]:
 def inject(claim: Claim, kind: str, rng: random.Random) -> Defect:
     injector, reason = REGISTRY[kind]
     touched, description = injector(claim, rng)
+    settle(claim)  # the facts that follow from the loss follow its new date and cause
     return Defect(
         defect_id=f"{claim.claim_id}-D1", claim_id=claim.claim_id, kind=kind, expected_reason=reason,
         expected_determination=ref.REASONS[reason][0], touched=touched, description=description,

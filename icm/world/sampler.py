@@ -111,7 +111,78 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
     )
     # After the details, for the same reason: optional documents add to a claim, never alter it.
     claim.attachments += sample_optional(rng, lob, peril.key)
+    return settle(claim)
+
+
+#: Travel perils that happen during the trip: the traveller has left, and is due back after the loss.
+IN_TRIP_PERILS = frozenset({"lost_baggage", "trip_interruption"})
+#: Days from the loss to departure that a cancellation's description states.
+_STATED_LEAD = (("two days before departure", 2), ("the day before departure", 1))
+#: The body part a workers' compensation description names, in the vocabulary of ``ref.BODY_PARTS``.
+_BODY_PARTS_NAMED = (("lower back", "lower back"), ("shoulder", "right shoulder"), ("knee", "left knee"),
+                     ("wrist", "right wrist"), ("hand", "left hand"), ("neck", "neck"))
+
+
+def _city_of(location: str) -> str | None:
+    """The city of ``"Juniper Place near Alder Street, Ashford Falls, OH"`` or of a street address."""
+    parts = [p.strip() for p in location.split(",")]
+    return parts[-2] if len(parts) >= 2 else None
+
+
+def body_part_of(description: str) -> str | None:
+    lowered = description.lower()
+    return next((part for word, part in _BODY_PARTS_NAMED if word in lowered), None)
+
+
+def booked_on(claim: Claim) -> date:
+    """When a trip was booked and paid: when the policy was bought, unless a defect moved the policy
+    to after the loss; a trip is never booked after it went wrong or set off."""
+    latest = claim.loss.date_of_loss
+    if "departure" in claim.details:
+        latest = min(latest, date.fromisoformat(claim.details["departure"]))
+    effective = claim.policy.effective
+    return effective if effective < latest else latest - timedelta(days=21)
+
+
+def settle(claim: Claim) -> Claim:
+    """Make the facts that follow from others agree with them, after sampling and again after a
+    defect changes the loss: the police department of the loss's city, the body part the injury
+    names, travel dates in the right order around the loss, a hire date before the injury, the
+    loss's year in its report number, and a contents inventory only for lost contents. Draws come
+    from the claim's own number, never its stream, so nothing else in the claim moves."""
+    d, loss = claim.details, claim.loss
+    rng = random.Random(f"settle|{claim.claim_number}|{claim.index}")
+    city = _city_of(loss.location or "") or _city_of(claim.insured.address)
+    if city and "police_department" in d:
+        d["police_department"] = f"{city} Police Department"
+    if claim.lob == "workers_comp":
+        d["body_part"] = body_part_of(loss.description) or d.get("body_part", ref.BODY_PARTS[0])
+        hire = date.fromisoformat(d["hire_date"])
+        if hire > loss.date_of_loss - timedelta(days=90):
+            d["hire_date"] = (loss.date_of_loss - timedelta(days=rng.randint(90, 3650))).isoformat()
+    if claim.lob == "travel":
+        length = rng.randint(5, 14)
+        if loss.peril in IN_TRIP_PERILS:
+            departure = loss.date_of_loss - timedelta(days=rng.randint(1, length - 1))
+        else:
+            lead = next((n for phrase, n in _STATED_LEAD if phrase in loss.description), rng.randint(1, 10))
+            departure = loss.date_of_loss + timedelta(days=lead)
+        d["departure"], d["return"] = departure.isoformat(), (departure + timedelta(days=length)).isoformat()
+    number = loss.authority_report_number
+    if number and number.split("-")[1] != str(loss.date_of_loss.year):
+        prefix, _, serial = number.split("-")
+        loss.authority_report_number = f"{prefix}-{loss.date_of_loss.year}-{serial}"
+        for a in claim.attachments:
+            if a.reference == number:
+                a.reference = loss.authority_report_number
+    if not any(is_contents(i.description) for i in claim.line_items):
+        claim.attachments = [a for a in claim.attachments if a.required or a.kind != "contents_inventory"]
     return claim
+
+
+def is_contents(description: str) -> bool:
+    lowered = description.lower()
+    return "content" in lowered or "stolen" in lowered
 
 
 def optional_kinds(lob: str, peril: str) -> list[tuple[str, float]]:
@@ -186,6 +257,8 @@ def place_of_death(description: str, home: str, index: int) -> str:
 def build_items(rng: random.Random, peril: ref.Peril, limit: int, deductible: int) -> list[LineItem]:
     """Line items for a peril, kept above the deductible and below 85% of the limit."""
     chosen = rng.sample(peril.items, k=rng.randint(max(1, len(peril.items) - 1), len(peril.items)))
+    if "contents_inventory" in peril.extra_documents:  # an inventory is asked for: it lists the contents
+        chosen += [item for item in peril.items if is_contents(item[0]) and item not in chosen]
     items = [LineItem(description=d, amount_cents=rng.randint(lo * 100, hi * 100)) for d, lo, hi in chosen]
     total = sum(i.amount_cents for i in items)
     ceiling = int(limit * 0.85)

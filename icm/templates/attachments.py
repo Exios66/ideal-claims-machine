@@ -16,6 +16,7 @@ from ..render.text import label_document, money
 from ..schema.labels import DocumentLabel
 from ..schema.world import Attachment, Claim, LineItem
 from ..world import reference as ref
+from ..world.sampler import booked_on
 
 
 def _base_values(claim: Claim, intent: str = "other") -> dict:
@@ -166,7 +167,7 @@ def receipts(claim: Claim, attachment: Attachment) -> tuple[Doc, DocumentLabel] 
     # essentials or lost contents are paid after the loss, by the time the claim is filed.
     # Repairs on other lines are paid once done, also by the filing date.
     prepaid_travel = claim.lob == "travel" and claim.loss.peril not in {"lost_baggage", "trip_interruption"}
-    paid = claim.policy.effective if prepaid_travel else claim.date_filed
+    paid = booked_on(claim) if prepaid_travel else claim.date_filed
     d.kv("Date Paid", paid.isoformat())
     customer_run = F("insured_party", customer.name) if customer == claim.insured else customer.name
     d.kv("Received From", customer_run)
