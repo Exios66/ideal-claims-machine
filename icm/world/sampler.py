@@ -6,6 +6,7 @@ A clean claim passes every rule and is approved in full; the tests assert it.
 from __future__ import annotations
 
 import random
+import re
 from datetime import date, timedelta
 
 from ..schema.world import Attachment, Claim, Coverage, LineItem, Loss, Party, Policy
@@ -31,7 +32,9 @@ def _person(rng: random.Random) -> str:
 def _party(rng: random.Random, kind: str) -> Party:
     name = _person(rng) if kind == "person" else rng.choice(ref.BUSINESSES)
     address, _ = _address(rng)
-    local = "".join(ch for ch in name.lower().replace(" ", ".") if ch.isalnum() or ch == ".").strip(".")
+    local = "".join(ch for ch in name.lower().replace(" ", ".") if ch.isalnum() or ch == ".")
+    # "Harrow & Pike" leaves two dots in a row, which no mail address may hold.
+    local = re.sub(r"\.{2,}", ".", local).strip(".")
     return Party(
         name=name, kind=kind, address=address,
         phone=f"({rng.choice(_AREA_CODES)}) 555-01{rng.randint(0, 99):02d}",
@@ -74,6 +77,9 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
     claimant = _party(rng, "person") if line.third_party else insured
     peril = rng.choice(line.covered)
     _, loss_city = _address(rng)
+    home_city = _city_state(insured.address)
+    while lob == "travel" and loss_city == home_city:  # a trip goes somewhere: never "Greywater to Greywater"
+        _, loss_city = _address(rng)
     if lob == "auto":
         street, cross = rng.sample(ref.STREETS, 2)  # two different streets: never "X near X"
         location = f"{street} near {cross}, {loss_city}"
@@ -86,12 +92,18 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
     attachments = build_attachments(rng, line, peril)
     report_number = assign_report_number(rng, attachments, date_of_loss)
 
+    # Drawn in the order the claim's fields were always drawn in, so a seed keeps giving the same claim.
+    adjuster = _person(rng)
+    description = rng.choice(peril.descriptions)
+    if lob == "life":
+        location = place_of_death(description, insured.address, index)
+
     claim = Claim(
         claim_id=f"ICM-{index:06d}", index=index, claim_number=claim_number, lob=lob, policy=policy,
         insured=insured, claimant=claimant, claimant_relationship="third_party" if line.third_party else "insured",
-        adjuster=_person(rng),
+        adjuster=adjuster,
         loss=Loss(peril=peril.key, date_of_loss=date_of_loss, location=location,
-                  description=rng.choice(peril.descriptions), authority_report_number=report_number),
+                  description=description, authority_report_number=report_number),
         line_items=items, date_filed=date_filed, decision_date=decision_date, attachments=attachments,
         prior_claims_12m=rng.randint(0, 2),
         # Drawn last, so adding a detail never changes the claims an existing config produces.
@@ -99,7 +111,78 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
     )
     # After the details, for the same reason: optional documents add to a claim, never alter it.
     claim.attachments += sample_optional(rng, lob, peril.key)
+    return settle(claim)
+
+
+#: Travel perils that happen during the trip: the traveller has left, and is due back after the loss.
+IN_TRIP_PERILS = frozenset({"lost_baggage", "trip_interruption"})
+#: Days from the loss to departure that a cancellation's description states.
+_STATED_LEAD = (("two days before departure", 2), ("the day before departure", 1))
+#: The body part a workers' compensation description names, in the vocabulary of ``ref.BODY_PARTS``.
+_BODY_PARTS_NAMED = (("lower back", "lower back"), ("shoulder", "right shoulder"), ("knee", "left knee"),
+                     ("wrist", "right wrist"), ("hand", "left hand"), ("neck", "neck"))
+
+
+def _city_of(location: str) -> str | None:
+    """The city of ``"Juniper Place near Alder Street, Ashford Falls, OH"`` or of a street address."""
+    parts = [p.strip() for p in location.split(",")]
+    return parts[-2] if len(parts) >= 2 else None
+
+
+def body_part_of(description: str) -> str | None:
+    lowered = description.lower()
+    return next((part for word, part in _BODY_PARTS_NAMED if word in lowered), None)
+
+
+def booked_on(claim: Claim) -> date:
+    """When a trip was booked and paid: when the policy was bought, unless a defect moved the policy
+    to after the loss; a trip is never booked after it went wrong or set off."""
+    latest = claim.loss.date_of_loss
+    if "departure" in claim.details:
+        latest = min(latest, date.fromisoformat(claim.details["departure"]))
+    effective = claim.policy.effective
+    return effective if effective < latest else latest - timedelta(days=21)
+
+
+def settle(claim: Claim) -> Claim:
+    """Make the facts that follow from others agree with them, after sampling and again after a
+    defect changes the loss: the police department of the loss's city, the body part the injury
+    names, travel dates in the right order around the loss, a hire date before the injury, the
+    loss's year in its report number, and a contents inventory only for lost contents. Draws come
+    from the claim's own number, never its stream, so nothing else in the claim moves."""
+    d, loss = claim.details, claim.loss
+    rng = random.Random(f"settle|{claim.claim_number}|{claim.index}")
+    city = _city_of(loss.location or "") or _city_of(claim.insured.address)
+    if city and "police_department" in d:
+        d["police_department"] = f"{city} Police Department"
+    if claim.lob == "workers_comp":
+        d["body_part"] = body_part_of(loss.description) or d.get("body_part", ref.BODY_PARTS[0])
+        hire = date.fromisoformat(d["hire_date"])
+        if hire > loss.date_of_loss - timedelta(days=90):
+            d["hire_date"] = (loss.date_of_loss - timedelta(days=rng.randint(90, 3650))).isoformat()
+    if claim.lob == "travel":
+        length = rng.randint(5, 14)
+        if loss.peril in IN_TRIP_PERILS:
+            departure = loss.date_of_loss - timedelta(days=rng.randint(1, length - 1))
+        else:
+            lead = next((n for phrase, n in _STATED_LEAD if phrase in loss.description), rng.randint(1, 10))
+            departure = loss.date_of_loss + timedelta(days=lead)
+        d["departure"], d["return"] = departure.isoformat(), (departure + timedelta(days=length)).isoformat()
+    number = loss.authority_report_number
+    if number and number.split("-")[1] != str(loss.date_of_loss.year):
+        prefix, _, serial = number.split("-")
+        loss.authority_report_number = f"{prefix}-{loss.date_of_loss.year}-{serial}"
+        for a in claim.attachments:
+            if a.reference == number:
+                a.reference = loss.authority_report_number
+    if not any(is_contents(i.description) for i in claim.line_items):
+        claim.attachments = [a for a in claim.attachments if a.required or a.kind != "contents_inventory"]
     return claim
+
+
+def is_contents(description: str) -> bool:
+    lowered = description.lower()
+    return "content" in lowered or "stolen" in lowered
 
 
 def optional_kinds(lob: str, peril: str) -> list[tuple[str, float]]:
@@ -146,9 +229,36 @@ def sample_details(rng: random.Random, lob: str, date_of_loss: date) -> dict[str
     return details
 
 
+def _city_state(address: str) -> str:
+    """``"412 Elm Court, Greywater, WA 98123"`` -> ``"Greywater, WA"`` (the form ``_address`` gives a city in)."""
+    _, city, state_zip = (p.strip() for p in address.rsplit(",", 2))
+    return f"{city}, {state_zip.split()[0]}"
+
+
+def place_of_death(description: str, home: str, index: int) -> str:
+    """Where a life claim's insured died, as its circumstances tell it: at home, in a hospital, in the
+    street, on a lake or at an airfield, in the insured's home town. No draw from the claim's stream, so
+    the rest of the claim is the one the seed always gave."""
+    city_state = _city_state(home)
+    city = city_state.split(",")[0]
+    text = description.lower()
+    if "in hospital" in text:
+        return f"{city} Memorial Hospital, {city_state}"
+    if "crossing a street" in text:
+        street, cross = ref.STREETS[index % len(ref.STREETS)], ref.STREETS[(index + 1) % len(ref.STREETS)]
+        return f"{street} near {cross}, {city_state}"
+    if "on a lake" in text:
+        return f"Lake {city} public boat launch, {city_state}"
+    if "aircraft" in text:
+        return f"{city} Municipal Airfield, {city_state}"
+    return home
+
+
 def build_items(rng: random.Random, peril: ref.Peril, limit: int, deductible: int) -> list[LineItem]:
     """Line items for a peril, kept above the deductible and below 85% of the limit."""
     chosen = rng.sample(peril.items, k=rng.randint(max(1, len(peril.items) - 1), len(peril.items)))
+    if "contents_inventory" in peril.extra_documents:  # an inventory is asked for: it lists the contents
+        chosen += [item for item in peril.items if is_contents(item[0]) and item not in chosen]
     items = [LineItem(description=d, amount_cents=rng.randint(lo * 100, hi * 100)) for d, lo, hi in chosen]
     total = sum(i.amount_cents for i in items)
     ceiling = int(limit * 0.85)

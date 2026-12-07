@@ -4,12 +4,13 @@ no layout imitates a real organization's (spec section 12)."""
 
 from __future__ import annotations
 
+import hashlib
 import random
 import re
 from dataclasses import dataclass
 
 from ..world import reference as ref
-from ..world.sampler import _address, _person
+from ..world.sampler import _AREA_CODES, _address, _person
 
 VENDOR_STEMS = ("Copperline", "Bramblewood", "Northgate", "Saltgrass", "Ironleaf", "Larkmoor", "Quillfield",
                 "Tidewell", "Ashgrove", "Kestrel Bay", "Mosshollow", "Pinecrest Ridge")
@@ -37,7 +38,8 @@ class Org:
 
 
 def _phone(rng: random.Random) -> str:
-    return f"({rng.randint(201, 989)}) {rng.randint(200, 989)}-{rng.randint(0, 9999):04d}"
+    """A number in the range reserved for fiction (555-0100 to 555-0199): never one a reader can dial."""
+    return f"({rng.choice(_AREA_CODES)}) 555-01{rng.randint(0, 99):02d}"
 
 
 def org(rng: random.Random, name: str) -> Org:
@@ -59,6 +61,14 @@ def addressee(rng: random.Random) -> tuple[str, str]:
 
 def address(rng: random.Random) -> str:
     return _address(rng)[0]
+
+
+def org_address(name: str) -> str:
+    """The one address ``name`` prints on its letterhead, wherever and however often it writes.
+
+    Drawn from the name alone, so every letter, demand and notice from one organization, in one thread
+    or in different ones, carries the same address."""
+    return _address(random.Random(int.from_bytes(hashlib.sha256(name.encode("utf-8")).digest()[:8], "big")))[0]
 
 
 def person(rng: random.Random) -> str:

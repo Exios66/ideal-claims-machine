@@ -366,7 +366,8 @@ def _relabel_field(name: str, label: FieldLabel, clean: str, d: Degraded) -> Fie
     return built(label.value, status, live)
 
 
-def relabel(doc: DocumentLabel, d: Degraded) -> tuple[DocumentLabel, dict[str, Any]]:
+def relabel(doc: DocumentLabel, d: Degraded,
+            core_fields: tuple[str, ...] = contract.CORE_FIELDS) -> tuple[DocumentLabel, dict[str, Any]]:
     """The document's labels on the damaged text, and its grades (spec section 9)."""
     fields = {n: _relabel_field(n, l, doc.doc_text, d) for n, l in doc.fields.items()}
     stated = [n for n, l in doc.fields.items() if l.presence == "populated" and l.spans]
@@ -375,7 +376,8 @@ def relabel(doc: DocumentLabel, d: Degraded) -> tuple[DocumentLabel, dict[str, A
     clear = [n for n in stated if statuses[n] == "clear"]
     completeness = round(len(readable) / len(stated), 4) if stated else 1.0
     extractability = round(len(clear) / len(stated), 4) if stated else 1.0
-    lost_core = [n for n in contract.CORE_FIELDS if statuses.get(n) == "unreadable"]
+    # The document's own class's core fields: a letter that loses its sender goes to review too.
+    lost_core = [n for n in core_fields if statuses.get(n) == "unreadable"]
     empty = not d.text.strip()
     review = empty or bool(lost_core) or completeness < REVIEW_COMPLETENESS
     record = {
@@ -391,9 +393,10 @@ def relabel(doc: DocumentLabel, d: Degraded) -> tuple[DocumentLabel, dict[str, A
     return doc.model_copy(update={"doc_text": d.text, "fields": fields}), record
 
 
-def apply_grade(doc: DocumentLabel, grade: str, rng: random.Random, as_of: str) -> tuple[DocumentLabel, dict[str, Any]]:
+def apply_grade(doc: DocumentLabel, grade: str, rng: random.Random, as_of: str,
+                core_fields: tuple[str, ...] = contract.CORE_FIELDS) -> tuple[DocumentLabel, dict[str, Any]]:
     """``doc`` at text grade ``grade``: damaged text, labels that follow it, and its record."""
     if grade == "T0":
         return doc, {"params": {}, "garbled_lines": [], "completeness": 1.0, "extractability": 1.0,
                      "statuses": {}, "unreadable_core_fields": [], "review_expected": False, "review_reason": ""}
-    return relabel(doc, degrade(doc.doc_text, grade, rng, as_of))
+    return relabel(doc, degrade(doc.doc_text, grade, rng, as_of), core_fields)

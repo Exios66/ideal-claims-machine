@@ -300,7 +300,7 @@ LIFE = Line(
     ),
     excluded=(
         Peril("suicide_exclusion_period", "Suicide within the exclusion period", (
-            "The insured's death was ruled a suicide by the medical examiner, eleven months after the coverage began.",
+            "The insured's death was ruled a suicide by the medical examiner, within the policy's first two years.",
         ), (("Basic life benefit", 50000, 300000), ("Funeral expense benefit", 5000, 15000))),
         Peril("hazardous_aviation", "Excluded aviation activity", (
             "The insured died when the experimental aircraft the insured was piloting crashed during a test flight.",

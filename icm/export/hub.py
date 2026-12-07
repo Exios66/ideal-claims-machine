@@ -41,18 +41,19 @@ def _schema(rows: list[dict[str, Any]], config: str):
     """One explicit schema per config, so an empty split still gets typed columns."""
     import pyarrow as pa
 
-    first = rows[0]
-    fields = []
-    for name, value in first.items():
-        if name == "gt_fields":
-            kind = pa.string()
-        elif isinstance(value, dict):
-            kind = pa.struct([(k, pa.string()) for k in value])
-        elif isinstance(value, list):
-            kind = pa.list_(pa.string())
-        else:
-            kind = pa.string()
-        fields.append((name, kind))
+    def kind(values: list[Any]):
+        present = [v for v in values if v is not None]
+        if any(isinstance(v, dict) for v in present):
+            # The union of every row's keys: claim and mail rows carry different metadata, and a
+            # key only some rows have is null in the others, never dropped from the ones that do.
+            keys = list(dict.fromkeys(k for v in present if isinstance(v, dict) for k in v))
+            return pa.struct([(k, kind([v.get(k) for v in present if isinstance(v, dict)])) for k in keys])
+        if any(isinstance(v, list) for v in present):
+            return pa.list_(pa.string())
+        return pa.string()
+
+    names = list(dict.fromkeys(name for row in rows for name in row))
+    fields = [(name, pa.string() if name == "gt_fields" else kind([row.get(name) for row in rows])) for name in names]
     return pa.schema(fields, metadata={"icm_config": config})
 
 

@@ -24,7 +24,7 @@ from datetime import timedelta
 from ..noise import fill
 from ..render.layout import Doc, F
 from ..render.text import money
-from .correspondence import Thread, _actions, _cue, _urgency, _values
+from .correspondence import POLICIES, PROJECTS, Thread, _actions, _cue, _urgency, _values
 
 #: The paper each subclass is written on.
 PAPER = {"letter": "lined", "demand": "lined", "other": "notecard", "memo": "memo_pad"}
@@ -114,6 +114,13 @@ def memo_reply(t: Thread, scenario: str) -> tuple[Doc, dict]:
     sent = t.next_date()
     urgency = _urgency(t, "memo")
     by = sent + timedelta(days=t.rng.randint(2, 7))
+    # In the thread's memo position the reply sets the thread's facts as a typed memo would, so
+    # the meeting request and notice that follow name the same project or policy.
+    if scenario == "kickoff":
+        t.facts.setdefault("project", t.rng.choice(PROJECTS))
+    elif scenario == "policy_change":
+        t.facts.setdefault("policy", t.rng.choice(POLICIES))
+        t.facts.setdefault("effective", sent + timedelta(days=30))
     topic = (f"Project {t.facts['project']}" if "project" in t.facts
              else f"the {t.facts['policy']}" if "policy" in t.facts else f"the {t.topic} order")
     subject = f"Re: {topic}"
