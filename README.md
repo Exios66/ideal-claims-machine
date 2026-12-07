@@ -434,10 +434,12 @@ reproducible: sorted members, zero times and owners, and a gzip header with no n
 
 | Release | What | Documents | Data digest |
 |---|---|---|---|
-| [`ideal-claims-mailroom-v1`](releases/ideal-claims-mailroom-v1/DATASET_CARD.md) | the balance set with PDFs, split `icm-v1` | 4,092: 1,812 in 300 claim files, 1,626 correspondence, 654 `other` | `c470c166fe5c…` |
+| [`ideal-claims-mailroom-v1`](releases/ideal-claims-mailroom-v1/DATASET_CARD.md) | the balance set with PDFs, split `icm-v1`, CC BY 4.0 | 4,091: 1,811 in 300 claim files, 1,626 correspondence, 654 `other` | `de8df2cb2200…` |
 
 Its data is 34 MB and regenerates in seconds; with its PDFs it is about 490 MB and takes about two
-minutes. It was validated against mailroom-dojo `staging` (`e69dd93`).
+minutes. It was validated against mailroom-dojo `staging` (`e69dd93`), and its perfect answers also
+score 1.0 under the pinned `159500e`. It is published as a GitHub release of the same name: the two
+archives and `SHA256SUMS`.
 
 ## Fill noise
 
