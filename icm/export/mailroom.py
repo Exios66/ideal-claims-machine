@@ -410,13 +410,15 @@ def render_document(cfg: GenConfig, out: Path, renderer: Any, doc: Any, label: D
                     image_key: tuple[Any, ...]) -> dict[str, Any]:
     """One document's PDF and page images (scanned and read by OCR at a scanned grade), and its
     ``renditions.jsonl`` record. ``image_key`` names the document's scan-noise stream."""
-    from ..render.to_pdf import PNG_DPI, normalize_pdf, pdf_pages_png
+    from ..render.to_pdf import PNG_DPI, draw_legibly, normalize_pdf, pdf_pages_png
 
     grade = cfg.image_grade
     stem = gt["filename"].removesuffix(".txt")
-    pdf = normalize_pdf(renderer.render(doc, skin, fill), title=doc.title or doc.doc_kind,
-                        document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
-                        config_hash=config_hash(cfg))
+    pdf, skin = draw_legibly(
+        lambda s: normalize_pdf(renderer.render(doc, s, fill), title=doc.title or doc.doc_kind,
+                                document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
+                                config_hash=config_hash(cfg)),
+        skin, label.doc_text)
     pdf_path = Path("pdf") / f"{stem}.pdf"
     (out / pdf_path).parent.mkdir(parents=True, exist_ok=True)
     (out / pdf_path).write_bytes(pdf)
