@@ -61,11 +61,15 @@ def main(argv: list[str] | None = None) -> int:
     rb.add_argument("--dojo", help="mailroom-dojo checkout to validate against (needs pyarrow)")
     rb.add_argument("--allow-dirty", action="store_true",
                     help="build from uncommitted generator changes (recorded; the release is then not reproducible)")
+    rb.add_argument("--licence", help="SPDX identifier of the data's licence, e.g. CC-BY-4.0 (default: none granted)")
     rv = rel_sub.add_parser("verify", help="regenerate a release (or check a copy) and compare every hash")
     rv.add_argument("release", help="release.json")
     rv.add_argument("--data", help="check this copy of the dataset instead of regenerating it")
     rv.add_argument("--renders", action="store_true", help="also regenerate and compare the PDFs (same Chromium)")
     rv.add_argument("--work", help="empty directory to regenerate into (default: a temporary one, removed)")
+    rp = rel_sub.add_parser("pack", help="write a built release as reproducible data and renders archives")
+    rp.add_argument("release_dir", help="the directory build wrote (the dataset with its release.json)")
+    rp.add_argument("--dest", required=True, help="directory for the two .tar.gz archives and SHA256SUMS")
     args = parser.parse_args(argv)
 
     if args.command == "release":
@@ -74,9 +78,12 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.release_command == "build":
                 built = release.build(args.config, args.out, name=args.name, allow_dirty=args.allow_dirty,
-                                      dojo=args.dojo, record=args.record)
-                print(json.dumps({k: built[k] for k in ("name", "data_digest", "render_digest", "bytes", "counts",
-                                                         "validated_against")}, indent=2))
+                                      dojo=args.dojo, record=args.record, licence=args.licence)
+                print(json.dumps({k: built[k] for k in ("name", "licence", "data_digest", "render_digest", "bytes",
+                                                         "counts", "validated_against")}, indent=2))
+                return 0
+            if args.release_command == "pack":
+                print(json.dumps(release.pack(args.release_dir, args.dest), indent=2))
                 return 0
             report = release.verify(args.release, data=args.data, renders=args.renders, work=args.work)
         except release.ReleaseError as e:

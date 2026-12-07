@@ -136,6 +136,7 @@ def test_a_rendered_release_verifies_its_data_without_drawing_a_page(tmp_path):
     (tmp_path / "config.yaml").write_text(CONFIG.replace("n_claims: 6", "n_claims: 2") + "renditions: [text, pdf]\n")
     rel = release.build(tmp_path / "config.yaml", tmp_path / "data", allow_dirty=True)
     assert rel["environment"]["chromium"] and rel["environment"]["playwright"]
+    assert {"pypdfium2", "pypdf", "pillow"} <= set(rel["environment"])
     assert any(p.startswith("pdf/") and f["kind"] == "render" for p, f in rel["files"].items())
     text_only = release.verify(tmp_path / "data" / "release.json")
     assert text_only["ok"] and not text_only["renders"], text_only
@@ -155,3 +156,83 @@ def test_a_release_validates_against_a_dojo_checkout(built):
     result = release.validate_with_dojo(root / "data", dojo)
     assert result["documents"] == rel["counts"]["documents"] and result["packages"] > 0
     assert len(result["commit"]) == 40 and result["summary"]
+    # every document and package scored, its ground truth fed back as the answer
+    assert result["scored"]["rows"] == result["documents"] + result["packages"]
+    assert result["scored"]["core"] + result["scored"].get("no_core_field", 0) <= result["scored"]["rows"]
+    assert set(result["folded_subclasses"]) <= {"insurance_claim", "correspondence", "other"}
+
+
+def test_a_release_names_its_licence_in_the_record_and_the_card(built, tmp_path):
+    root, _ = built
+    rel = release.build(root / "config.yaml", tmp_path / "data", allow_dirty=True, licence="CC-BY-4.0")
+    assert rel["licence"] == "CC-BY-4.0"
+    text = (tmp_path / "data" / "DATASET_CARD.md").read_text()
+    assert "Creative Commons Attribution 4.0 International (`CC-BY-4.0`)" in text and "no licence is granted" not in text
+    with pytest.raises(release.ReleaseError, match="unknown licence"):
+        release.build(root / "config.yaml", tmp_path / "other", allow_dirty=True, licence="MIT-ish")
+
+
+def test_a_scanned_set_has_no_data_files_and_paper_needs_its_renders():
+    from icm.config import GenConfig
+
+    scanned = GenConfig(renditions=["text", "pdf", "png"], image_grade="Q3")
+    paper = GenConfig(renditions=["text", "pdf"], fill_noise_rate=0.5)
+    assert release.is_render("default.jsonl", scanned) and not release.is_render("default.jsonl", paper)
+    assert release.needs_renders(scanned) and release.needs_renders(paper)
+    assert not release.needs_renders(GenConfig(renditions=["text", "pdf"]))
+
+
+def test_verify_regenerates_a_paper_set_with_its_renders(built, tmp_path, monkeypatch):
+    from icm.export import mailroom
+
+    root, _ = built
+    rel = json.loads((root / "data" / "release.json").read_text())
+    rel["config"]["text"] = CONFIG + "renditions: [text, pdf]\nfill_noise_rate: 0.5\n"
+    rel["config"]["sha256"] = release.hashlib.sha256(rel["config"]["text"].encode()).hexdigest()
+    (tmp_path / "release.json").write_text(json.dumps(rel))
+    drawn = []
+    monkeypatch.setattr(mailroom, "write_dataset", lambda cfg, out: drawn.append(cfg))
+    monkeypatch.setattr(release, "environment", lambda cfg: {})
+    report = release.verify(tmp_path / "release.json")
+    assert report["renders"] and "cannot be regenerated text-only" in report["note"]
+    assert drawn[0].renditions == ["text", "pdf"] and drawn[0].fill_noise_rate == 0.5
+
+
+def test_pack_writes_reproducible_archives_a_copy_of_which_verifies(built, tmp_path):
+    import tarfile
+
+    root, rel = built
+    first = release.pack(root / "data", tmp_path / "a")
+    again = release.pack(root / "data", tmp_path / "b")
+    assert first == again
+    for name in first:
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
+    sums = (tmp_path / "a" / "SHA256SUMS").read_text().splitlines()
+    assert sums == [f"{f['sha256']}  {n}" for n, f in first.items()]
+    with tarfile.open(tmp_path / "a" / f"{rel['name']}-data.tar.gz") as tar:
+        names = tar.getnames()
+        assert all(n.startswith(rel["name"] + "/") for n in names)
+        assert {m.mtime for m in tar.getmembers()} == {0} and {m.uid for m in tar.getmembers()} == {0}
+        tar.extractall(tmp_path / "unpacked", filter="data")
+    copy = tmp_path / "unpacked" / rel["name"]
+    assert (copy / "config.yaml").read_text() == CONFIG
+    data_only = release.verify(copy / "release.json", data=copy)
+    assert data_only["ok"] and not data_only["renders"], data_only
+    with tarfile.open(tmp_path / "a" / f"{rel['name']}-renders.tar.gz") as tar:
+        tar.extractall(tmp_path / "unpacked", filter="data")
+    whole = release.verify(copy / "release.json", data=copy)
+    assert whole["ok"] and whole["renders"] and whole["checked"] == len(rel["files"]), whole
+    # a directory that no longer matches its release.json is not packed
+    (copy / "claims.jsonl").write_text("{}\n")
+    with pytest.raises(release.ReleaseError, match="does not match"):
+        release.pack(copy, tmp_path / "c")
+
+
+def test_the_generator_state_refuses_a_copy_inside_another_repository(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "venv" / "icm").mkdir(parents=True)
+    (tmp_path / "venv" / "icm" / "a.py").write_text("x = 1\n")
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q",
+                    "--allow-empty", "-m", "outer"], cwd=tmp_path, check=True)
+    state = release.git_state(tmp_path / "venv")
+    assert state == {"commit": None, "icm_tree": None, "clean": False}
