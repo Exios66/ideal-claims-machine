@@ -24,7 +24,7 @@ echo "== lint (ruff, pinned in pyproject.toml's dev extra)"
 want=$(grep -o 'ruff==[0-9.]*' pyproject.toml | cut -d= -f3)
 have=$(ruff --version | cut -d' ' -f2)
 [ "$have" = "$want" ] || { echo "ruff $have is installed; this check lints with ruff $want (pip install -e '.[dev]')"; exit 1; }
-ruff check icm tests scripts
+ruff check icm tests scripts .claude
 
 echo "== tests"
 pytest -rs

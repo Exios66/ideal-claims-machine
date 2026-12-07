@@ -447,7 +447,7 @@ locally: the linter first, then the test suite, then the smoke, phase 3, text-gr
 sets, each generated twice, diffed for byte-identical output and audited.
 
 The linter is ruff with its default rules, configured in `pyproject.toml` and pinned in the `dev`
-extra. Run `ruff check icm tests scripts` before committing: the check refuses a different ruff
+extra. Run `ruff check icm tests scripts .claude` before committing: the check refuses a different ruff
 version, because the default rule set changes between releases, and fails on any finding, so no
 backlog of unlinted code builds up.
 
@@ -489,3 +489,17 @@ must still add before it scores these rows by subclass is listed in
 
 Every person, company, policy and identifier is invented. Phone numbers use the reserved
 `555-01xx` range and e-mail addresses use `example.com`.
+
+## Session links
+
+Session links, bare session ids and session trailers are never allowed in commits, PRs,
+issues, comments, tags or files; `Co-Authored-By` and the generic Claude Code footer are
+fine. The rule is in `CLAUDE.md` (and `AGENTS.md` for other tools).
+
+- Enforcement: a PreToolUse hook (`.claude/hooks/no_session_links.py`, wired in
+  `.claude/settings.json`) and a commit-msg hook (`.githooks/commit-msg`). Enable the
+  commit-msg hook once per clone with `git config core.hooksPath .githooks` (Claude Code's
+  SessionStart hook does it for you).
+- Check before every push: `bash scripts/check_no_session_links.sh` (add `--all` for every
+  ref, `PR_NUMBER=<n>` for a pull request's title and body).
+- Tests: `python3 -m pytest tests/test_no_session_links.py -q`.
