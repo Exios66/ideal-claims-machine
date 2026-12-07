@@ -151,10 +151,14 @@ REGISTRY: dict[str, tuple[Injector, str]] = {
 }
 
 
+#: The smallest deductible a below-deductible defect can fall under.
+MIN_DEDUCTIBLE_CENTS = 2000
+
+
 def applicable(claim: Claim) -> list[str]:
     """Defect kinds that can be applied to this claim."""
     kinds = list(REGISTRY)
-    if claim.policy.coverage.deductible_cents < 2000:
+    if claim.policy.coverage.deductible_cents < MIN_DEDUCTIBLE_CENTS:
         kinds.remove("below_deductible")
     return kinds
 

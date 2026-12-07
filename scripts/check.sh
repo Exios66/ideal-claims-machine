@@ -6,6 +6,9 @@
 #   apt-get install tesseract-ocr          # scanned image grades
 #   ICM_MAILROOM_DOJO_SRC=<mailroom-dojo checkout at contract.MAILROOM_DOJO_COMMIT>  # dojo checks
 #
+# Without a dojo checkout (ICM_MAILROOM_DOJO_SRC, or ../mailroom-dojo) the dojo tests skip, so the
+# check refuses to run rather than pass without them; ICM_SKIP_DOJO=1 runs it without them anyway.
+#
 # Each check generates a dataset twice and diffs the outputs (determinism), then audits it.
 set -euo pipefail
 out="${1:-out/check}"
@@ -27,6 +30,15 @@ have=$(ruff --version | cut -d' ' -f2)
 ruff check icm tests scripts
 
 echo "== tests"
+dojo="${ICM_MAILROOM_DOJO_SRC:-$(dirname "$PWD")/mailroom-dojo}"
+if [ ! -f "$dojo/config/clients/mailroom-dataset/profile.yaml" ]; then
+  if [ "${ICM_SKIP_DOJO:-}" = 1 ]; then
+    echo "ICM_SKIP_DOJO=1: no mailroom-dojo checkout, its tests will skip"
+  else
+    echo "no mailroom-dojo checkout at $dojo: set ICM_MAILROOM_DOJO_SRC, or ICM_SKIP_DOJO=1 to skip its tests"
+    exit 1
+  fi
+fi
 pytest -rs
 
 echo "== smoke set: deterministic, conforms, exports to the Hub layout"

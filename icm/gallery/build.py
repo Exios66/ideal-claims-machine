@@ -45,6 +45,9 @@ def collect(dataset: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     default = {r["filename"]: r for r in _read(dataset / "default.jsonl")}
     extended = {r["filename"]: r for r in _read(dataset / "extended.jsonl")}
     renditions = {r["filename"]: r for r in _read(dataset / "renditions.jsonl")}
+    if not all(r.get("pages") for r in renditions.values()):
+        # The gallery shows page images; a set rendered [text, pdf] has none to show.
+        raise SystemExit(f"{dataset}: no page images; generate with renditions [text, pdf, png]")
     dfe = {r["filename"]: r for r in _read(dataset / "dfe.jsonl")} if (dataset / "dfe.jsonl").exists() else {}
     docs = []
     for gt in _read(dataset / "ground_truth.jsonl"):

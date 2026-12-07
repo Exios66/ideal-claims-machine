@@ -399,7 +399,8 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
 
             draw = substream(cfg.seed, "fill-noise", gen.claim.index, position)
             if label.group_role in SUBMISSION_ROLES and draw.random() < cfg.fill_noise_rate:
-                fill = fill_noise.plan(label.group_role, gen.claim.date_filed, draw)
+                fill = fill_noise.plan(label.group_role, gen.claim.date_filed, draw,
+                                       heldout=splits.set_of(cfg, gen.claim.index) == splits.HELDOUT)
         records.append(render_document(cfg, out, renderer, doc, label, row["ground_truth"], skin, fill,
                                        (gen.claim.index, position)))
     return records
