@@ -270,6 +270,11 @@ def memo(t: Thread, scenario: str) -> tuple[Doc, dict]:
                       cc=cc, amount=None, keywords=[t.ours, subject])
 
 
+def _sentence(name: str) -> str:
+    """``name`` ending a sentence: one full stop, never two ("Westmarch Manufacturing Co.")."""
+    return name if name.endswith(".") else f"{name}."
+
+
 def _letterhead(d: Doc, org: str, address: str) -> None:
     d.issuer = org
     d.line(org, role="letterhead")
@@ -281,7 +286,7 @@ def letter(t: Thread, scenario: str) -> tuple[Doc, dict]:
     sent = t.next_date()
     urgency = _urgency(t, "letter")
     by = sent + timedelta(days=t.rng.randint(5, 14))
-    address = world.address(t.rng)
+    address = world.org_address(t.a.org)
     if scenario == "vendor_dispute":
         subject = f"Re: {t.reference}, {t.topic}"
         body = (f"We write about order {t.reference}. The {t.topic} delivered on our account do not match the "
@@ -350,7 +355,7 @@ def demand(t: Thread, scenario: str) -> tuple[Doc, dict]:
     sent = t.next_date()
     urgency = _urgency(t, "demand")
     by = sent + timedelta(days=t.rng.randint(7, 15))
-    address = world.address(t.rng)
+    address = world.org_address(t.a.org)
     amount = money(t.amount_cents)
     subject = f"Demand for payment: {t.reference}"
     ask = f"Pay {amount} by {by.isoformat()}"
@@ -384,7 +389,7 @@ def attorney_demand(t: Thread, scenario: str) -> tuple[Doc, dict]:
     by = sent + timedelta(days=t.rng.randint(10, 21))
     firm = t.facts.setdefault("firm", t.rng.choice(FIRMS))
     attorney = world.person(t.rng)
-    address = world.address(t.rng)
+    address = world.org_address(firm)
     amount = money(t.amount_cents)
     subject = f"{t.a.org} v. {t.b.org}: demand on {t.reference}"
     ask = f"Remit {amount} to this office by {by.isoformat()}"
@@ -397,7 +402,7 @@ def attorney_demand(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.blank()
     d.line(["Re: ", F("subject_matter", subject)], role="title")
     d.line(f"Dear {t.b.name}:", role="salutation")
-    d.line([f"This firm represents {t.a.org}. Our client demands payment of ", F("demand_amount", amount),
+    d.line([f"This firm represents {_sentence(t.a.org)} Our client demands payment of ", F("demand_amount", amount),
             f" for breach of order {t.reference}."])
     d.line("If payment is not received, our client has authorized us to file suit without further notice.")
     cue = _cue(urgency, by)

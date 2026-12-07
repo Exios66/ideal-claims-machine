@@ -223,9 +223,13 @@ def travel_itinerary(claim: Claim, attachment: Attachment) -> Rendered:
     booking = "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
     home, away = _city(claim.insured.address), claim.loss.location
     depart, back = det.get("departure", claim.loss.date_of_loss.isoformat()), det.get("return", "")
-    carrier = rng.choice(("Gatewood Air", "Northstar Regional", "Pellucid Airways"))
+    airlines = ("Gatewood Air", "Northstar Regional", "Pellucid Airways")
+    carrier = rng.choice(airlines)
+    if det.get("vendor") in airlines:  # the trip was booked with the airline the claim names
+        carrier = det["vendor"]
     d = Doc("travel_itinerary", "form", title="Travel Itinerary")
-    d.issuer = det.get("vendor", carrier)
+    # The airline issues the itinerary, never the claim's hotel or luggage shop.
+    d.issuer = carrier
     d.line(d.issuer, role="letterhead")
     d.line("TRIP ITINERARY", role="title")
     d.blank()

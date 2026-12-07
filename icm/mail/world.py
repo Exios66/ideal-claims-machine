@@ -4,6 +4,7 @@ no layout imitates a real organization's (spec section 12)."""
 
 from __future__ import annotations
 
+import hashlib
 import random
 import re
 from dataclasses import dataclass
@@ -59,6 +60,14 @@ def addressee(rng: random.Random) -> tuple[str, str]:
 
 def address(rng: random.Random) -> str:
     return _address(rng)[0]
+
+
+def org_address(name: str) -> str:
+    """The one address ``name`` prints on its letterhead, wherever and however often it writes.
+
+    Drawn from the name alone, so every letter, demand and notice from one organization, in one thread
+    or in different ones, carries the same address."""
+    return _address(random.Random(int.from_bytes(hashlib.sha256(name.encode("utf-8")).digest()[:8], "big")))[0]
 
 
 def person(rng: random.Random) -> str:

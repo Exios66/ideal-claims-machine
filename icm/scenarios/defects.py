@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from ..schema.world import Claim, Defect, LineItem
 from ..world import reference as ref
-from ..world.sampler import assign_report_number, build_attachments, build_items, optional_kinds
+from ..world.sampler import assign_report_number, build_attachments, build_items, optional_kinds, place_of_death
 
 Injector = Callable[[Claim, random.Random], tuple[list[str], str]]
 
@@ -74,6 +74,9 @@ def excluded_peril(claim: Claim, rng: random.Random):
     claim.attachments = build_attachments(rng, line, peril) + optional
     claim.loss.authority_report_number = assign_report_number(rng, claim.attachments, claim.loss.date_of_loss)
     touched = ["loss.peril", "loss.description", "line_items", "attachments", "loss.authority_report_number"]
+    if claim.lob == "life":  # the place of death follows the new circumstances
+        claim.loss.location = place_of_death(claim.loss.description, claim.insured.address, claim.index)
+        touched.append("loss.location")
     return touched, f"Cause of loss changed to an excluded peril ({peril.key})."
 
 
