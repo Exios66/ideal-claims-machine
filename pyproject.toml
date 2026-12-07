@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ideal-claims-machine"
+version = "0.1.0"
+description = "Synthetic insurance claim documents with ground truth by construction, in the mailroom row format."
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.6", "pyyaml>=6", "markupsafe>=2.1"]
+
+[project.optional-dependencies]
+# ruff is pinned: its default rule set changes between releases, and scripts/check.sh lints with
+# exactly this version (it refuses another), so a ruff upgrade cannot silently widen the gate.
+dev = ["pytest>=8", "hypothesis>=6", "ruff==0.16.9"]
+# PDF and page-image renditions. Pinned: PDF and PNG bytes depend on these exact builds
+# (Playwright pins the Chromium build; run `playwright install chromium` after installing).
+# Scanned image grades (image_grade Q2-Q5) also need the tesseract binary (tesseract-ocr), whose
+# version the manifest records: OCR text depends on it.
+render = ["playwright==1.63.0", "pypdf==7.2.0", "pypdfium2==5.15.2", "pillow==13.0.0", "numpy==2.5.5"]
+# `icm export-hub`: parquet shards in the layout mailroom-dojo's Hub importer reads. Pinned so the
+# shard bytes, and so the sha256 block of manifest.txt, are reproducible.
+hub = ["pyarrow==26.0.1"]
+
+[project.scripts]
+icm = "icm.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["icm*"]
+
+[tool.setuptools.package-data]
+icm = ["render/fonts/*", "render/assets/*", "gallery/assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+# ruff's default rules at the pinned version (see the dev extra); scripts/check.sh runs it first.
+target-version = "py311"
+line-length = 120
+src = ["icm", "tests"]

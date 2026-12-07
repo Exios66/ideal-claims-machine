@@ -1,0 +1,7 @@
+# Small run used by CI and the quick start.
+dataset_name: ideal-claims-smoke
+seed: 20261203
+as_of_date: 2026-12-01
+n_claims: 60
+lob_weights: {auto: 1, property: 1, liability: 1}
+defect_rate: 0.6
