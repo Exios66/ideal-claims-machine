@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Publish a committed release (releases/<name>/) as a GitHub release, from your own machine:
-# cloud sessions may not create GitHub releases. Run from a clean checkout of a pushed commit whose
-# icm/ is the one the release was built from, with `gh` signed in to the repository:
+# cloud sessions may not create GitHub releases. Run from a clean checkout of a pushed commit that
+# holds releases/<name>/ (the release's tag points at it), with `gh` signed in to the repository:
 #
 #   scripts/publish-release.sh ideal-claims-mailroom-v1             # data and PDF archives
 #   scripts/publish-release.sh ideal-claims-mailroom-v1 --data-only # data archive only
 #
-# It regenerates the set, proves the bytes are the release's (`icm release verify --data`), packs
+# It regenerates the set from the release's own generator commit (in a temporary git worktree), proves
+# the bytes are the release's (`icm release verify --data`), packs
 # reproducible archives, creates the release with them and the notes, then downloads every asset
 # back and checks it against SHA256SUMS. The data regenerates identically on any machine; the
 # PDFs need the Chromium the release names. If only renderer-dependent files differ here, it
@@ -30,11 +31,12 @@ for k in sys.argv[2].split("."):
     r = r[k] if r is not None else None
 print("" if r is None else r)' "$record/release.json" "$1"; }
 [ "$(field name)" = "$name" ] || die "$record/release.json names $(field name), not $name"
+generator=$(field generator.commit)
 tree=$(field generator.icm_tree)
 licence=$(field licence)
 
-[ -z "$(git status --porcelain -- icm pyproject.toml releases)" ] || die "commit or discard your changes first"
-[ "$(git rev-parse HEAD:icm)" = "$tree" ] || die "HEAD's icm/ is not the release's; check out $(field generator.commit) or a later commit with the same icm/"
+[ -z "$(git status --porcelain -- releases scripts)" ] || die "commit or discard your changes under releases/ and scripts/ first"
+git cat-file -e "$generator^{commit}" 2>/dev/null || die "the release's generator commit $generator is not here: git fetch"
 target=$(git rev-parse HEAD)
 [ -n "$(git branch -r --contains "$target")" ] || die "push $target first: the release's tag points at it"
 if "$gh" release view "$name" >/dev/null 2>&1; then die "a release named $name already exists"; fi
@@ -44,12 +46,22 @@ if [ "${SKIP_INSTALL:-}" != 1 ]; then
   python -m playwright install chromium
 fi
 
-work="out/publish"
+work="$PWD/out/publish"
 out="$work/$name"
 packed="$work/$name-packed"
-rm -rf "$out" "$packed" "$work/$name-download"
-echo "== regenerate $name"
-icm release build "$record/config.yaml" --out "$out" --name "$name" ${licence:+--licence "$licence"} >/dev/null
+tree_dir="$work/$name-generator"
+mkdir -p "$work"
+git worktree remove --force "$tree_dir" 2>/dev/null || true
+rm -rf "$out" "$packed" "$work/$name-download" "$tree_dir"
+echo "== regenerate $name from its generator, $generator"
+git worktree add -q --detach "$tree_dir" "$generator"
+trap 'git worktree remove --force "$tree_dir" 2>/dev/null || true' EXIT
+[ "$(git -C "$tree_dir" rev-parse HEAD:icm)" = "$tree" ] || die "$generator's icm/ is not the tree release.json names"
+# python -m from the worktree imports the worktree's icm/, not this checkout's.
+(cd "$tree_dir" && python -m icm.cli release build "$OLDPWD/$record/config.yaml" --out "$out" --name "$name" \
+   ${licence:+--licence "$licence"} >/dev/null)
+[ "$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["generator"]["commit"])' "$out/release.json")" = "$generator" ] \
+  || die "the build did not run the release's generator"
 
 echo "== the regenerated files are the release's"
 if ! icm release verify "$record/release.json" --data "$out" > "$work/$name-verify.json"; then
