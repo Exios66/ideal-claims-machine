@@ -375,10 +375,10 @@ def test_session_start_turns_on_the_commit_msg_hook(tmp_path: Path) -> None:
     """The SessionStart command points core.hooksPath at .githooks in the project."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(tmp_path))
-    proc = subprocess.run(["bash", "-c", _session_start_command()], env=env, capture_output=True, text=True)
+    proc = subprocess.run(["bash", "-c", _session_start_command()], env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0
     got = subprocess.run(
-        ["git", "-C", str(tmp_path), "config", "core.hooksPath"], capture_output=True, text=True
+        ["git", "-C", str(tmp_path), "config", "core.hooksPath"], capture_output=True, text=True, check=False
     ).stdout.strip()
     assert got == ".githooks"
 
@@ -386,6 +386,6 @@ def test_session_start_turns_on_the_commit_msg_hook(tmp_path: Path) -> None:
 def test_session_start_warns_when_it_cannot_turn_on_the_hook(tmp_path: Path) -> None:
     """Regression (PR #18 review): a failed setup must say the guard is off, not pass silently."""
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(tmp_path / "missing"))
-    proc = subprocess.run(["bash", "-c", _session_start_command()], env=env, capture_output=True, text=True)
+    proc = subprocess.run(["bash", "-c", _session_start_command()], env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0
     assert "guard is OFF" in proc.stdout

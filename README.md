@@ -447,7 +447,7 @@ locally: the linter first, then the test suite, then the smoke, phase 3, text-gr
 sets, each generated twice, diffed for byte-identical output and audited.
 
 The linter is ruff with its default rules, configured in `pyproject.toml` and pinned in the `dev`
-extra. Run `ruff check icm tests scripts` before committing: the check refuses a different ruff
+extra. Run `ruff check icm tests scripts .claude` before committing: the check refuses a different ruff
 version, because the default rule set changes between releases, and fails on any finding, so no
 backlog of unlinted code builds up.
 

@@ -92,7 +92,7 @@ def main() -> int:
         if not isinstance(tool_name, str):
             return 0
         blocked = find_violation(tool_name, tool_input)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail open: a malformed payload must never block a tool call
         return 0
     if blocked:
         print(
