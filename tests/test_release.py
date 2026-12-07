@@ -142,3 +142,16 @@ def test_a_rendered_release_verifies_its_data_without_drawing_a_page(tmp_path):
     assert text_only["checked"] == sum(f["kind"] == "data" for f in rel["files"].values())
     drawn = release.verify(tmp_path / "data" / "release.json", renders=True)
     assert drawn["ok"] and drawn["checked"] == len(rel["files"]), drawn
+
+
+def test_a_release_validates_against_a_dojo_checkout(built):
+    import os
+
+    dojo = Path(os.environ.get("ICM_MAILROOM_DOJO_SRC", Path(__file__).resolve().parents[2] / "mailroom-dojo"))
+    if not (dojo / "config" / "clients" / "mailroom-dataset" / "profile.yaml").is_file():
+        pytest.skip("mailroom-dojo checkout not available (set ICM_MAILROOM_DOJO_SRC)")
+    pytest.importorskip("pyarrow", reason="pyarrow not installed")
+    root, rel = built
+    result = release.validate_with_dojo(root / "data", dojo)
+    assert result["documents"] == rel["counts"]["documents"] and result["packages"] > 0
+    assert len(result["commit"]) == 40 and result["summary"]

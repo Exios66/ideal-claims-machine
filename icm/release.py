@@ -356,18 +356,17 @@ def validate_with_dojo(data: Path, dojo_src: Path) -> dict[str, Any]:
     profile_path = dojo_src / "config" / "clients" / "mailroom-dataset" / "profile.yaml"
     result: dict[str, Any] = {"commit": commit, "pinned": commit == contract.MAILROOM_DOJO_COMMIT}
     with tempfile.TemporaryDirectory(prefix="icm-dojo-") as tmp:
-        for bundles in (False, True):
-            layout = Path(tmp) / f"layout-{bundles}"
+        for key, bundles in (("documents", False), ("packages", True)):
+            layout = Path(tmp) / f"layout-{key}"
             export_hub(data, layout, bundles=bundles)
             pins = {"0" * 40: {p.relative_to(layout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                                for p in layout.rglob("*") if p.is_file()}}
             manifest = hub.build_hub(
-                Path(tmp) / f"snapshot-{bundles}", dataset_dir=layout, default_dir=layout,
+                Path(tmp) / f"snapshot-{key}", dataset_dir=layout, default_dir=layout,
                 profile=load_profile(profile_path),
                 profile_sha256=hashlib.sha256(profile_path.read_bytes()).hexdigest(),
                 repository=contract.SOURCE_CORPUS, revision="0" * 40, pins=pins)
             source = manifest.source
-            key = "packages" if bundles else "documents"
             if source["unparseable_gt_fields"]:
                 raise ReleaseError(f"dojo could not parse {key} fields: {source['unparseable_gt_fields'][:5]}")
             if source["text_check"]["verified"] != source["rows"] or source["text_unverified_documents"]:
