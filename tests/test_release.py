@@ -236,3 +236,36 @@ def test_the_generator_state_refuses_a_copy_inside_another_repository(tmp_path):
                     "--allow-empty", "-m", "outer"], cwd=tmp_path, check=True)
     state = release.git_state(tmp_path / "venv")
     assert state == {"commit": None, "icm_tree": None, "clean": False}
+
+
+def test_pack_refuses_a_release_name_that_leaves_its_folder(built, tmp_path):
+    root, _ = built
+    copy = tmp_path / "copy"
+    subprocess.run(["cp", "-r", str(root / "data"), str(copy)], check=True)
+    rel = json.loads((copy / "release.json").read_text())
+    rel["name"] = "../escape"
+    (copy / "release.json").write_text(json.dumps(rel))
+    dest = tmp_path / "out" / "dest"
+    with pytest.raises(release.ReleaseError, match="release name"):
+        release.pack(copy, dest)
+    assert not any((tmp_path / "out").rglob("*.tar.gz"))
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", ".hidden", "", "x y"])
+def test_build_refuses_a_release_name_that_is_not_a_plain_file_name(built, tmp_path, name):
+    root, _ = built
+    with pytest.raises(release.ReleaseError, match="release name"):
+        release.build(root / "config.yaml", tmp_path / "data", allow_dirty=True, name=name)
+    assert not (tmp_path / "data").exists()
+
+
+def test_pack_can_write_the_data_archive_alone(built, tmp_path):
+    root, rel = built
+    copy = tmp_path / "copy"
+    subprocess.run(["cp", "-r", str(root / "data"), str(copy)], check=True)
+    (copy / "manifest.json").write_text("{}\n")  # renders drawn differently here
+    with pytest.raises(release.ReleaseError, match="does not match"):
+        release.pack(copy, tmp_path / "both")
+    written = release.pack(copy, tmp_path / "data", renders=False)
+    assert list(written) == [f"{rel['name']}-data.tar.gz"]
+    assert written == {k: v for k, v in release.pack(root / "data", tmp_path / "full").items() if k in written}

@@ -34,6 +34,7 @@ import hashlib
 import io
 import json
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -68,6 +69,18 @@ LICENCES = {
 
 class ReleaseError(RuntimeError):
     """A release that must not be written, or a copy that does not match its release."""
+
+
+#: A release name is a plain file name: it names the archives and their top folder, so it can
+#: neither leave the directory they are written to nor hide in it.
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def check_name(name: str) -> str:
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise ReleaseError(f"release name {name!r} must be letters, digits, '.', '_' or '-', "
+                           "starting with a letter or digit")
+    return name
 
 
 def is_render(path: str, cfg: GenConfig | None = None) -> bool:
@@ -192,6 +205,7 @@ def build(config: str | Path, out: str | Path, *, name: str | None = None, allow
         raise ReleaseError(f"unknown licence {licence!r}; one of {sorted(LICENCES)} (SPDX identifiers)")
     text = Path(config).read_text(encoding="utf-8")
     cfg = _config_from_text(text)
+    name = check_name(cfg.dataset_name if name is None else name)
     git = git_state()
     if not git["clean"] and not allow_dirty:
         raise ReleaseError("the generator has uncommitted changes in icm/ or pyproject.toml (or is not a git "
@@ -208,7 +222,7 @@ def build(config: str | Path, out: str | Path, *, name: str | None = None, allow
     render = {p: f for p, f in files.items() if is_render(p, cfg)}
     release = {
         "schema": SCHEMA,
-        "name": name or cfg.dataset_name,
+        "name": name,
         "generator": {"version": __version__, **git},
         "config": {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "text": text,
                    "record": config_record(cfg)},
@@ -552,23 +566,27 @@ def _archive(path: Path, members: list[tuple[str, Path | bytes]]) -> None:
             _add(tar, arcname, source if isinstance(source, bytes) else source.read_bytes())
 
 
-def pack(release_dir: str | Path, dest: str | Path) -> dict[str, Any]:
+def pack(release_dir: str | Path, dest: str | Path, *, renders: bool = True) -> dict[str, Any]:
     """Write a built release (``release_dir``, as ``build`` wrote it) as two archives in ``dest``:
     ``<name>-data.tar.gz`` (the data files, ``release.json``, the card and ``config.yaml``) and
     ``<name>-renders.tar.gz`` (the renderer-dependent files), each under a ``<name>/`` folder, and
-    ``SHA256SUMS`` for both. Refuses a directory whose files do not match its ``release.json``."""
+    ``SHA256SUMS`` for both. Refuses a directory whose files do not match its ``release.json``.
+    With ``renders`` false, writes and checks the data archive only (a machine whose renderer
+    draws other bytes can still publish the data, which is the same everywhere)."""
     root, dest = Path(release_dir), Path(dest)
     release = json.loads((root / "release.json").read_text(encoding="utf-8"))
-    report = compare(release, hash_tree(root), renders=True)
+    check_name(release.get("name"))
+    report = compare(release, hash_tree(root), renders=renders)
     if report["missing"] or report["extra"] or report["mismatched"]:
         raise ReleaseError(f"{root} does not match its release.json: {report}")
-    name = release["name"]
+    name = release["name"]  # checked above: a plain file name
     dest.mkdir(parents=True, exist_ok=True)
     meta = [(f"{name}/release.json", root / "release.json"), (f"{name}/DATASET_CARD.md", root / "DATASET_CARD.md"),
             (f"{name}/config.yaml", release["config"]["text"].encode("utf-8"))]
-    parts = {"data": meta, "renders": []}
+    parts: dict[str, list[tuple[str, Path | bytes]]] = {"data": meta, **({"renders": []} if renders else {})}
     for rel, f in release["files"].items():
-        parts["data" if f["kind"] == "data" else "renders"].append((f"{name}/{rel}", root / rel))
+        if f["kind"] == "data" or renders:
+            parts["data" if f["kind"] == "data" else "renders"].append((f"{name}/{rel}", root / rel))
     sums, written = [], {}
     for part, members in parts.items():
         path = dest / f"{name}-{part}.tar.gz"

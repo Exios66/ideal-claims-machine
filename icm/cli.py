@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     rp = rel_sub.add_parser("pack", help="write a built release as reproducible data and renders archives")
     rp.add_argument("release_dir", help="the directory build wrote (the dataset with its release.json)")
     rp.add_argument("--dest", required=True, help="directory for the two .tar.gz archives and SHA256SUMS")
+    rp.add_argument("--data-only", action="store_true", help="write (and check) the data archive only")
     args = parser.parse_args(argv)
 
     if args.command == "release":
@@ -83,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
                                                          "counts", "validated_against")}, indent=2))
                 return 0
             if args.release_command == "pack":
-                print(json.dumps(release.pack(args.release_dir, args.dest), indent=2))
+                print(json.dumps(release.pack(args.release_dir, args.dest, renders=not args.data_only), indent=2))
                 return 0
             report = release.verify(args.release, data=args.data, renders=args.renders, work=args.work)
         except release.ReleaseError as e:

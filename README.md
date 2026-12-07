@@ -432,6 +432,14 @@ says whether the current generator still reproduces each release.
 reproducible: sorted members, zero times and owners, and a gzip header with no name or time.
 `verify --data` on an unpacked data archive checks the data; unpack both for the whole set.
 
+`scripts/publish-release.sh <name>` publishes a committed release as a GitHub release of the same
+name, from your own machine with `gh` signed in (a cloud session may not create releases). From a
+clean, pushed checkout whose `icm/` is the release's, it regenerates the set, checks every file
+against `releases/<name>/release.json`, packs, creates the release with the archives,
+`SHA256SUMS` and `releases/<name>/RELEASE_NOTES.md`, and downloads each asset back to check it.
+If your Chromium draws other PDF bytes it stops and says so; `--data-only` then publishes the data
+archive alone, which is the same on every machine.
+
 | Release | What | Documents | Data digest |
 |---|---|---|---|
 | [`ideal-claims-mailroom-v1`](releases/ideal-claims-mailroom-v1/DATASET_CARD.md) | the balance set with PDFs, split `icm-v1`, CC BY 4.0 | 4,091: 1,811 in 300 claim files, 1,626 correspondence, 654 `other` | `de8df2cb2200…` |
