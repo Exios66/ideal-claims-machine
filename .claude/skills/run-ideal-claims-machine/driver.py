@@ -32,7 +32,7 @@ ICM = Path(".venv/bin/icm")
 
 def icm(*args: str) -> dict | str:
     """Run the CLI; fail loudly with its stderr; return its JSON output when it prints JSON."""
-    result = subprocess.run([str(ICM), *args], capture_output=True, text=True)
+    result = subprocess.run([str(ICM), *args], capture_output=True, text=True, check=False)
     if result.returncode != 0:
         sys.exit(f"icm {' '.join(args)} exited {result.returncode}:\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
     try:
