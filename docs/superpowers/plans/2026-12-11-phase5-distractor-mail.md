@@ -38,7 +38,10 @@ The correspondence contract is read from mailroom-dojo at the commit pinned in `
 
 | Question | Decision |
 |---|---|
-| Scored correspondence fields | The 11 in `scoring.yaml`, with dojo's types: `sender` name, `recipient` name, `additional_recipients` entity_list, `communication_type` label, `communication_date` date, `demand_amount` money, `action_items` entity_list, `urgency` label, `intent` label, `subject_matter` free_text, `keywords` entity_list:name. `content_topic` and `sentiment_label` (profile only, unscored, opinion labels) are not emitted. |
+| Correspondence fields | All 13 fields of the dojo profile's `correspondence` class, labelled on every row. **Scored today (11, `scoring.yaml`):** `sender` name, `recipient` name, `additional_recipients` entity_list, `communication_type` label, `communication_date` date, `demand_amount` money, `action_items` entity_list, `urgency` label, `intent` label, `subject_matter` free_text, `keywords` entity_list:name. **Labelled for future targeting (2, profile only):** `content_topic` label, `sentiment_label` label. `ClassContract.field_types` holds all 13; `ClassContract.scored` names the 11, so a later schema change only moves names between the two. dojo's scorer already scores both when a label carries them, and ground truth fed back stays 1.0 (checked against the pinned checkout, 2026-12-11). |
+| `content_topic` values | The 11 topics of the mailroom dataset's correspondence labels (dojo snapshot `labels/hub-ccd040f6`): general_business, energy_market, hr_personnel, marketing_clients, scheduling, legal_contracts, regulatory, it_systems, finance_earnings, travel_logistics, announcements. |
+| `sentiment_label` values | neutral, positive, negative (same snapshot). |
+| How the generator assigns them | **By construction, never by guessing.** Each mail kind has scenarios, and each scenario fixes the topic and carries a topic cue: a phrase printed in the body that states the topic (for example "the open enrollment window for benefits" for hr_personnel). The sentiment comes from a tone drawn per piece from the scenario's allowed tones. A positive or negative tone prints one tone sentence from `TONE_LINES[tone]`; neutral prints none. The sidecar (`extended.jsonl`, `label_evidence`) records `{"content_topic": {"scenario", "cue"}, "sentiment_label": {"tone_sentence"}}`, and the cue and sentence are verbatim in the text. |
 | Core | `("sender", "recipient", "communication_date")`, from `core.v3`. The audit requires `sender` and `communication_date` on every correspondence row. A press release has no recipient. |
 | Vocabularies | `communication_type`: email, memo, letter, notice, demand, attorney_demand, press_release, meeting_request, other. `urgency`: routine, time-sensitive, urgent, critical. `intent`: payment_demand, notice, analysis, request, update, meeting_invite, press_communication, other. |
 | Subclass | `expected_subclass` = `communication_type` (dojo's subclass tokens are the communication types). |
@@ -56,7 +59,8 @@ The correspondence contract is read from mailroom-dojo at the commit pinned in `
 2. **Text and scan grades on mail.** `noise/text.py::relabel` uses the claim class's `CORE_FIELDS` and `LIST_FIELDS`. Under T3/T4 or Q5, a mail row must route to review with `reporting_incomplete` only when it loses `sender`, `recipient` or `communication_date`. The test goes in Task 4.
 3. **Turning mail on must not shift a claim.** Substream leakage or filename collisions could change claim rows. Claim rows, packages and PDFs must be byte-identical at rates 0 and 0.5. The test goes in Task 3, and the PDF check in Task 7's `check.sh` stage.
 4. **Manifest label completeness.** `_label_completeness` counts the claim fields on every row, so mail would show 17 "missing" codes per row. Each row must be counted on its own class's fields, with `needs_annotation == 0`. The test goes in Task 4.
-5. **Split leakage through streams.** A stream must never mix train and test documents. Every mail filename's split must equal its matter's split. The test goes in Task 6.
+5. **Topic and sentiment under damage.** At T4 or Q5 the cue or tone sentence may be garbled, but `content_topic` and `sentiment_label` must keep their generated values (they are never relabelled `unreadable`, like `claim_type` and `intent` on claims). The test goes in Task 4: after `apply_grade(..., "T4")`, both values equal the T0 ones on every mail row.
+6. **Split leakage through streams.** A stream must never mix train and test documents. Every mail filename's split must equal its matter's split. The test goes in Task 6.
 
 ---
 
@@ -77,9 +81,10 @@ The correspondence contract is read from mailroom-dojo at the commit pinned in `
     - `CORRESPONDENCE: ClassContract`;
     - `CLASSES: dict[str, ClassContract]`;
     - `def for_class(doc_class: str) -> ClassContract` (raises `KeyError` naming the known classes);
-    - `COMMUNICATION_TYPES`, `URGENCIES`, `CORRESPONDENCE_INTENTS` (tuples, in the order given in Decisions).
+    - `COMMUNICATION_TYPES`, `URGENCIES`, `CORRESPONDENCE_INTENTS`, `TOPICS`, `SENTIMENTS` (tuples, in the order given in Decisions);
+    - `ClassContract.scored: frozenset[str]`, the fields dojo scores today (all 17 for insurance_claim; the 11 for correspondence).
   - In `extraction`:
-    - `class CorrespondenceExtraction(BaseModel)`: the 11 fields, with an empty scalar `None` and an empty list `[]`. Validators check the three vocabularies and `demand_amount >= 0`;
+    - `class CorrespondenceExtraction(BaseModel)`: the 13 fields, with an empty scalar `None` and an empty list `[]`. Validators check the five vocabularies (adding `TOPICS` and `SENTIMENTS`) and `demand_amount >= 0`;
     - `MODELS: dict[str, type[BaseModel]] = {"insurance_claim": ClaimExtraction, "correspondence": CorrespondenceExtraction}`.
   - In `labels`: `DocumentLabel.doc_class: str = "insurance_claim"`.
 
@@ -90,7 +95,8 @@ def test_registry_holds_both_classes():
     assert set(contract.CLASSES) == {"insurance_claim", "correspondence"}
     c = contract.for_class("correspondence")
     assert c.core_fields == ("sender", "recipient", "communication_date") and c.required == ("sender", "communication_date")
-    assert len(c.field_types) == 11 and c.list_fields == {"additional_recipients", "action_items", "keywords"}
+    assert len(c.field_types) == 13 and c.scored == set(c.field_types) - {"content_topic", "sentiment_label"}
+    assert c.list_fields == {"additional_recipients", "action_items", "keywords"}
     assert contract.for_class("insurance_claim").field_types is contract.FIELD_TYPES
 
 def test_unknown_class_names_the_known_ones():
@@ -102,6 +108,10 @@ def test_correspondence_vocabularies_are_enforced():
         CorrespondenceExtraction(communication_type="fax")
     with pytest.raises(ValidationError):
         CorrespondenceExtraction(urgency="asap")
+    with pytest.raises(ValidationError):
+        CorrespondenceExtraction(content_topic="weather")
+    with pytest.raises(ValidationError):
+        CorrespondenceExtraction(sentiment_label="mixed")
     assert CorrespondenceExtraction(intent="payment_demand", demand_amount=10.0).demand_amount == 10.0
 ```
 
@@ -109,7 +119,9 @@ In `tests/test_mailroom_dojo.py`, add pin checks next to the existing insurance 
 
 ```python
 def test_correspondence_fields_match_the_scoring_profile(profile): ...
-    # every scoring.yaml correspondence field and type == contract.CORRESPONDENCE.field_types
+    # scoring.yaml correspondence fields and types == {n: t for n, t in field_types.items() if n in scored}
+def test_correspondence_fields_match_the_client_profile(): ...
+    # profile.yaml classes.correspondence.fields: names and types == contract.CORRESPONDENCE.field_types (all 13)
 def test_correspondence_vocabularies_and_core_match_dojo(): ...
     # urgency, communication_type and intent tokens equal ours; core.v3 field names == core_fields
 ```
@@ -123,6 +135,7 @@ def test_correspondence_vocabularies_and_core_match_dojo(): ...
 
 **Files:**
 - Modify: `icm/schema/world.py` (add `MailPiece`)
+- Create: `icm/templates/mail_topics.py` (scenarios and tone lines: data only)
 - Create: `icm/world/mail.py`
 - Create: `icm/templates/mail.py`
 - Modify: `icm/render/text.py` (`label_mail`; `_label` takes the class contract)
@@ -132,8 +145,14 @@ def test_correspondence_vocabularies_and_core_match_dojo(): ...
 **Interfaces:**
 - Consumes: Task 1 (`contract.CORRESPONDENCE`, `MODELS["correspondence"]`).
 - Produces:
-  - `class MailPiece(_Model)`, with `mail_id: str`, `index: int`, `kind: str`, `date: date`, `sender: Party`, `recipient: Party | None`, `cc: list[str]`, `amount_cents: int | None`, `details: dict[str, str]`.
-  - `def sample_mail(rng: random.Random, index: int, kind: str, as_of: date) -> MailPiece`, in `icm/world/mail.py`. The date is `as_of - randint(1, 60)` days. Names come from `world.sampler._person`, `ref.BUSINESSES`, `ref.LAW_FIRMS`, `ref.AGENCIES` and `ref.CARRIERS`.
+  - `class MailPiece(_Model)`, with `mail_id: str`, `index: int`, `kind: str`, `scenario: str`, `tone: str`, `date: date`, `sender: Party`, `recipient: Party | None`, `cc: list[str]`, `amount_cents: int | None`, `details: dict[str, str]`.
+  - In `icm/templates/mail_topics.py`:
+    - `@dataclass(frozen=True) class Scenario`, with `key: str`, `kinds: tuple[str, ...]`, `topic: str`, `cue: str`, `body: str` (a format string over the piece's details), `tones: tuple[str, ...]`, and `action: str | None`;
+    - `SCENARIOS: dict[str, Scenario]`;
+    - `TONE_LINES: dict[str, tuple[str, ...]]`, keyed `"positive"` and `"negative"`.
+
+    Every topic in `contract.TOPICS` has at least one scenario, and every kind has at least two scenarios. The tones follow the kind: demands and attorney demands are only negative; press releases are positive or neutral; the other kinds allow all three.
+  - `def sample_mail(rng: random.Random, index: int, kind: str, as_of: date) -> MailPiece`, in `icm/world/mail.py`. It draws the scenario uniformly from those listing `kind`, then the tone uniformly from the scenario's `tones`. The date is `as_of - randint(1, 60)` days. Names come from `world.sampler._person`, `ref.BUSINESSES`, `ref.LAW_FIRMS`, `ref.AGENCIES` and `ref.CARRIERS`.
   - `KINDS: dict[str, float]`, in `icm/templates/mail.py`: equal weights over the 8 kinds below.
   - `TEMPLATES: dict[str, Callable[[MailPiece], tuple[Doc, DocumentLabel]]]`, in the same file.
   - `def label_mail(doc: Doc, mail_id: str, kind: str, values: dict) -> DocumentLabel`, in `icm/render/text.py`. It returns `doc_class="correspondence"` and `group_role="standalone"`, and labels only the fields in `values`. Every other field is `schema_documented_absence`.
@@ -149,7 +168,7 @@ def test_correspondence_vocabularies_and_core_match_dojo(): ...
 | `attorney_demand` | a law firm (`ref.LAW_FIRMS`) → the carrier | payment_demand | urgent | `demand_amount`, cc |
 | `press_release` | an invented company → no recipient | press_communication | routine | `recipient` absent |
 
-`communication_type` = kind. `subject_matter` is a generated sentence that is not checked verbatim, as on claims. `keywords` are names printed in the text, at most 8.
+`communication_type` = kind. `content_topic` = the scenario's topic. `sentiment_label` = the piece's tone. The body prints the scenario's `cue`, plus one `TONE_LINES[tone]` sentence when the tone is positive or negative. Templates set `Doc.entities["label_evidence"]` to the evidence named in Decisions, and the export copies it to the extended row. `subject_matter` is a generated sentence that is not checked verbatim, as on claims. `keywords` are names printed in the text, at most 8.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -169,6 +188,14 @@ def test_each_kind_renders_and_labels_what_it_prints(kind):
     MODELS["correspondence"].model_validate({n: f.value for n, f in label.fields.items()})
 
 def test_required_fields_are_always_stated(): ...   # sender and communication_date populated for every kind; recipient for all but press_release
+
+def test_topic_and_sentiment_are_labelled_from_what_is_printed():
+    # over 400 draws: every piece labels content_topic and sentiment_label (populated, in vocabulary);
+    # the topic equals SCENARIOS[piece.scenario].topic and its cue is in doc_text;
+    # positive or negative tone: exactly one TONE_LINES[tone] sentence is in doc_text and none of the other tone's;
+    # neutral: no TONE_LINES sentence at all
+def test_every_topic_and_sentiment_is_reached(): ...  # 400 draws over the 8 kinds reach all 11 topics and all 3 sentiments
+def test_scenarios_cover_topics_and_kinds(): ...      # each topic has a scenario; each kind has >= 2; demand tones == ("negative",)
 def test_demands_state_their_amount(): ...          # demand and attorney_demand: demand_amount populated and printed as $x,xxx.xx
 def test_same_draw_same_mail(): ...                  # sample_mail with equal seeds gives equal MailPiece and doc_text
 ```
@@ -253,7 +280,7 @@ def test_claim_rows_are_unchanged_by_mail(tmp_path): ...
     # default/ground_truth/extended rows whose expected is insurance_claim, and bundles_*, byte-equal to rate 0
 
 def test_label_completeness_counts_each_class_on_its_own_fields(tmp_path): ...
-    # manifest label_completeness: needs_annotation == 0, and field_labels == 17*claims + 11*mail
+    # manifest label_completeness: needs_annotation == 0, and field_labels == 17*claims + 13*mail
 
 def test_heavy_text_noise_routes_mail_only_on_its_own_core(tmp_path): ...
     # text_grade T4: a mail row is in review with reporting_incomplete iff sender, recipient or communication_date is unreadable
@@ -283,7 +310,11 @@ def test_mail_renders_to_pdf(tmp_path): ...   # skip without Chromium; rendition
   - the insurance core check applies to `CLAIM_LEVEL_ROLES` only;
   - a correspondence row must have every `required` field populated, unless that field is unreadable;
   - a lost core field must route to review, as now, per class;
-  - a correspondence matter must hold exactly one document.
+  - a correspondence matter must hold exactly one document;
+  - on correspondence, `content_topic` and `sentiment_label` must be populated. The extended row's `label_evidence` must back them:
+    - the cue is in the text it was printed in. That is `doc_text` at T0/Q1; at a scan grade, the rendition's `clean_text`. At T1–T4 no clean text is stored, so the evidence check is skipped and the labels stay as generated: the topic and tone belong to the document, and damage to the text does not change them;
+    - a positive or negative label has its tone sentence there;
+    - a neutral label has no tone sentence.
 
 - [ ] **Step 1: Write the failing tests** (copy a dataset, break one thing, and expect one named finding)
 
@@ -294,6 +325,10 @@ def test_mail_renders_to_pdf(tmp_path): ...   # skip without Chromium; rendition
     (lambda r: _set_gt(r, "sender", "Nobody Atall"), "sender value 'Nobody Atall' is not in the text verbatim"),
     (lambda r: _set_gt(r, "urgency", "asap"), "labels break the extraction schema"),
     (lambda r: _drop(r, "communication_date"), "correspondence lacks required fields: ['communication_date']"),
+    (lambda r: _set_gt(r, "content_topic", "weather"), "labels break the extraction schema"),
+    (lambda r: _drop(r, "sentiment_label"), "fields without a decided label: ['sentiment_label']"),
+    (lambda r: _set_evidence(r, "content_topic", cue="no such phrase"), "content_topic cue is not in the text"),
+    (lambda r: _set_gt(r, "sentiment_label", "negative"), "sentiment_label 'negative' disagrees with its evidence"),
 ])
 def test_audit_catches_broken_mail(mail_dataset, tmp_path, breakage, finding): ...
 
@@ -376,12 +411,13 @@ def test_mixed_rows_export_whatever_comes_first(tmp_path, first): ...
 def test_correspondence_scores_perfectly_under_dojo(profile, tmp_path):
     # write_dataset(distractor_rate=0.8); for each correspondence row:
     # score_extraction(profile, "correspondence", truth, truth, doc_text=..., subclass=row["expected_subclass"]) -> overall 1.0, verified_precision 1.0
+    # with all 13 fields in truth: content_topic and sentiment_label are in result.field_scores (dojo scores them when present)
 ```
 
 Extend `test_hub_export_imports_cleanly_into_dojo` with the parameter `distractor_rate` [0.0, 0.6]:
 - assert each imported row's `doc_class` equals the row's `expected`, and its subclass;
-- assert no correspondence scored field is counted as presence-without-value (read the tally's key name in `mailroom_labels/importers/hub.py`);
-- assert `content_topic` and `sentiment_label` do not appear in any `gt_presence`.
+- assert no correspondence field is counted as presence-without-value (read the tally's key name in `mailroom_labels/importers/hub.py`);
+- assert every imported correspondence row carries `content_topic` and `sentiment_label` as `populated`, with the generated value.
 
 - [ ] **Step 2:** Run the tests. Expected: the export fails with the current first-row schema, and the scoring test fails until rows exist.
 - [ ] **Step 3:** Implement `_schema`.
