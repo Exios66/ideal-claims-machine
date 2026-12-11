@@ -285,6 +285,7 @@ def test_label_completeness_counts_each_class_on_its_own_fields(tmp_path): ...
 def test_heavy_text_noise_routes_mail_only_on_its_own_core(tmp_path): ...
     # text_grade T4: a mail row is in review with reporting_incomplete iff sender, recipient or communication_date is unreadable
 
+def test_topic_and_sentiment_survive_damage(tmp_path): ...  # T4 and T0 sets of one config: every mail row's content_topic and sentiment_label are equal and populated
 def test_mail_renders_to_pdf(tmp_path): ...   # skip without Chromium; renditions.jsonl has a pdf for every mail row; the PDF text equals doc_text
 ```
 
