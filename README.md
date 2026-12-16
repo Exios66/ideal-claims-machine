@@ -321,6 +321,19 @@ held-out matters. Every organization, firm and person is invented, and mail doma
 `.example` names. `configs/correspondence.yaml` is an example; `icm generate --correspondence N`
 overrides the count.
 
+**Topic and tone.** Every correspondence document is also labelled with `content_topic` (11 values,
+such as `energy_market`, `legal_contracts`, `scheduling`) and `sentiment_label` (`neutral`,
+`positive`, `negative`). Both are fields of dojo's mailroom-dataset profile that its scoring does
+not score yet, so the generator labels them but they are not among the 11 scored fields. The topic
+is fixed by what the document is about, never drawn on its own; the tone is drawn per thread
+document from the tones it allows (a demand or a vendor dispute is negative) and printed as one
+sentence after the body line, with no sentence for a neutral tone. Courtesy notes carry their tone
+in their body. Single memos and notices draw a subject area, so the energy, IT and regulatory
+topics occur. The evidence for both is printed in the document and recorded in the extended row's
+`label_evidence` (the topic's `cue` and the tone's `sentence`); `icm audit` checks that it is
+there. Text and scan damage never relabel either field. The invoice email and dunning letter of
+the other bin are `finance_earnings`, `neutral`, with no new text.
+
 **Panning seeds.** With `correspondence_mail.panning_seed_rate`, a thread also carries one document
 of class `other` after its first document: the vendor's invoice or statement in a dispute, a
 newsletter in a kickoff, a personal note beside the thank-you notes. Routing must leave it in the

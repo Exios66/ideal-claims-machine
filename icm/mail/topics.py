@@ -88,11 +88,18 @@ def courtesy_tone(kind: str, handwritten: bool) -> tuple[str, str | None]:
     return c["tone"], (c["hand" if handwritten else "typed"] if c["tone"] != "neutral" else None)
 
 
+def evidence(cue: str, sentence: str | None) -> dict:
+    """A label's evidence as the extended row carries it: the topic's cue and the tone sentence."""
+    return {"content_topic": {"cue": cue}, "sentiment_label": {"sentence": sentence}}
+
+
 def topic_of(scenario: str, subclass: str, variant: str, facts: dict, doc_text: str) -> tuple[str, str]:
     """The document's topic and the cue it prints for it. ``variant`` is the layout it was written
     in (``forwarded_email``, ``handwritten_letter``, ``notecard``, ``memo_reply``, ...); ``facts``
     are the thread's (``policy``, ``project``, ``area``) and, for ``other``, the courtesy ``kind``."""
-    hand = variant.startswith("handwritten") or variant in ("notecard", "memo_reply")
+    from . import handwritten  # imported here: handwritten imports this module
+
+    hand = variant in handwritten.VARIANTS.values()
     topic, cue = _topic(scenario, subclass, hand, facts)
     assert cue in doc_text, (scenario, subclass, variant, cue)
     return topic, cue

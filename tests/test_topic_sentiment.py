@@ -32,12 +32,12 @@ def test_other_classes_score_every_field():
 
 # --- every correspondence document is labelled by construction, with printed evidence ------------
 
-
-
+ROOT = Path(__file__).resolve().parents[1]
 CFG = GenConfig(n_claims=6, seed=83, lob_weights={lob: 1.0 for lob in LOBS},
                 splits=splits.SplitConfig(split_id="icm-test"),
                 correspondence_mail=CorrespondenceMailConfig(n_matters=120, handwritten_rate=0.3),
                 other_mail=OtherMailConfig(n_matters=40, hard_positive_rate=0.6, pair_rate=0.6))
+UNCHANGED = json.loads((Path(__file__).parent / "data" / "stack20-unchanged.json").read_text())
 ALL_TONE_LINES = {line for lines in TONE_LINES.values() for line in lines}
 
 
@@ -46,9 +46,15 @@ def _read(path: Path) -> list[dict]:
 
 
 @pytest.fixture(scope="module")
-def rows(tmp_path_factory):
+def dataset(tmp_path_factory) -> Path:
     out = tmp_path_factory.mktemp("topic-sentiment")
     write_dataset(CFG, out)
+    return out
+
+
+@pytest.fixture(scope="module")
+def rows(dataset):
+    out = dataset
     text = {r["filename"]: r["doc_text"] for r in _read(out / "default.jsonl")}
     ext = {r["filename"]: r for r in _read(out / "extended.jsonl")}
     return [(gt, ext[gt["filename"]], text[gt["filename"]]) for gt in _read(out / "ground_truth.jsonl")
@@ -115,7 +121,7 @@ def test_demands_and_disputes_are_negative(rows):
     assert checked > 10
 
 
-def test_boundary_mail_is_fixed_and_adds_no_text(rows):
+def test_boundary_mail_is_fixed(rows):
     seen = Counter()
     for gt, ext, text in rows:
         group = ext["expectations"].get("calibration_group")
@@ -131,8 +137,28 @@ def test_boundary_mail_is_fixed_and_adds_no_text(rows):
     assert set(seen) == {"must_not_be_other", "boundary_pair"}
 
 
+def test_boundary_mail_text_is_the_base_trees(tmp_path):
+    """The invoice emails and dunning letters add no text: their doc_text hashes are the base commit's."""
+    import hashlib
+
+    import yaml
+
+    raw = yaml.safe_load((ROOT / "configs" / "other-bin.yaml").read_text())
+    for key, value in UNCHANGED["overrides"]["all"].items():
+        raw[key] = value
+    raw["other_mail"]["n_matters"] = UNCHANGED["overrides"]["other-bin"]["other_mail.n_matters"]
+    write_dataset(GenConfig(**raw), tmp_path)
+    text = {r["filename"]: r["doc_text"] for r in _read(tmp_path / "default.jsonl")}
+    corr = {r["filename"] for r in _read(tmp_path / "ground_truth.jsonl") if r["expected"] == "correspondence"}
+    got = {r["filename"]: hashlib.sha256(text[r["filename"]].encode()).hexdigest()
+           for r in _read(tmp_path / "extended.jsonl")
+           if r["filename"] in corr
+           and r["expectations"].get("calibration_group") in ("must_not_be_other", "boundary_pair")}
+    assert got == UNCHANGED["boundary_text"]
+
+
 def test_every_topic_and_sentiment_is_reached():
-    cfg = load_config("configs/correspondence.yaml")
+    cfg = load_config(ROOT / "configs" / "correspondence.yaml")
     assert cfg.correspondence_mail.n_matters == 240
     topics, sentiments = set(), set()
     for m in generate_correspondence(cfg):
@@ -174,9 +200,6 @@ def test_forwarded_email_cue_is_in_its_own_part(rows):
     assert any(ext["label_evidence"]["sentiment_label"]["sentence"] for ext, _ in forwarded)
 
 
-UNCHANGED = json.loads((Path(__file__).parent / "data" / "stack20-unchanged.json").read_text())
-
-
 def _digest(out: Path) -> dict:
     """Per-file sha256 of every row that is not a correspondence document's, in file order (the
     recorder on the base commit used this function; manifests carry the corpus revision, a hash of
@@ -209,7 +232,7 @@ def _digest(out: Path) -> dict:
 def test_other_streams_are_untouched(tmp_path, name):
     import yaml
 
-    raw = yaml.safe_load(Path(f"configs/{name}.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs" / f"{name}.yaml").read_text())
     for key, value in UNCHANGED["overrides"]["all"].items():
         raw[key] = value
     for dotted, value in UNCHANGED["overrides"].get(name, {}).items():
@@ -217,3 +240,93 @@ def test_other_streams_are_untouched(tmp_path, name):
         raw[section][key] = value
     write_dataset(GenConfig(**raw), tmp_path)
     assert _digest(tmp_path) == UNCHANGED["configs"][name]
+
+
+# --- damage never relabels either field ------------------------------------------------------------
+
+
+def test_relabel_exempts_document_level_labels():
+    """Spans over text the grade lost would make any other field unreadable; these two stay as they were."""
+    from icm.noise.text import Degraded, relabel
+    from icm.schema.labels import DocumentLabel, FieldLabel
+
+    clean = "RE: natural gas supply contract. We appreciate your help with this."
+    spans = {"content_topic": "natural gas supply contract", "sentiment_label": "We appreciate your help with this."}
+
+    def label(value: str, printed: str) -> FieldLabel:
+        at = clean.index(printed)
+        return FieldLabel(value=value, spans=[(at, at + len(printed))], as_printed=[printed])
+
+    doc = DocumentLabel(claim_id="m", doc_kind="correspondence", group_role="letter", doc_text=clean, fields={
+        "content_topic": label("energy_market", spans["content_topic"]),
+        "sentiment_label": label("positive", spans["sentiment_label"]),
+        "subject": label("natural gas supply contract", spans["content_topic"]),
+    })
+    garbled = Degraded(text="##", new_pos=[-1] * len(clean), params={})
+    out, _ = relabel(doc, garbled, core_fields=())
+    assert out.fields["subject"].presence != "populated"  # the damage is real: a plain field is lost
+    assert out.fields["content_topic"].presence == "populated" and out.fields["content_topic"].value == "energy_market"
+    assert out.fields["sentiment_label"].presence == "populated" and out.fields["sentiment_label"].value == "positive"
+
+
+@pytest.mark.parametrize("grade", [{"text_grade": "T4"}, {"image_grade": "Q5", "renditions": ["text", "pdf", "png"]}])
+def test_damage_never_relabels_topic_or_sentiment(tmp_path, grade):
+    cfg = CFG.model_copy(update={"n_claims": 2, "other_mail": None,
+                                 "correspondence_mail": CorrespondenceMailConfig(n_matters=40, handwritten_rate=0.3)})
+    clean, damaged = tmp_path / "t0", tmp_path / "damaged"
+    write_dataset(cfg, clean)
+    write_dataset(cfg.model_copy(update=grade), damaged)
+
+    def truth(out: Path) -> dict:
+        return {r["filename"]: r for r in _read(out / "ground_truth.jsonl") if r["expected"] == "correspondence"}
+
+    base, graded = truth(clean), truth(damaged)
+    assert base.keys() == graded.keys() and len(base) > 40
+    text = {r["filename"]: r["doc_text"] for r in _read(damaged / "default.jsonl")}
+    clean_text = {r["filename"]: r["doc_text"] for r in _read(clean / "default.jsonl")}
+    assert any(text[n] != clean_text[n] for n in base)  # the grade did damage text
+    for name, row in graded.items():
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        assert presence["content_topic"] == presence["sentiment_label"] == "populated", name
+        for field in ("content_topic", "sentiment_label"):
+            assert row["gt_fields"][field] == base[name]["gt_fields"][field], (name, field)
+
+
+# --- the audit checks the evidence ---------------------------------------------------------------
+
+
+def _break(dataset: Path, tmp_path: Path, change) -> list[str]:
+    """Audit a copy of the dataset after ``change(gt, ext)`` was applied to a non-neutral thread
+    document's rows (a neutral one has no sentence to lose)."""
+    import shutil
+
+    from icm.audit.contract import audit
+
+    copy = tmp_path / "copy"
+    shutil.copytree(dataset, copy)
+    truth, extended = _read(copy / "ground_truth.jsonl"), _read(copy / "extended.jsonl")
+    ext_of = {r["filename"]: r for r in extended}
+    target = next(r for r in truth if r["expected"] == "correspondence" and r["gt_fields"]["sentiment_label"] != "neutral")
+    change(target["gt_fields"], ext_of[target["filename"]])
+    (copy / "ground_truth.jsonl").write_text("".join(json.dumps(r) + "\n" for r in truth))
+    (copy / "extended.jsonl").write_text("".join(json.dumps(r) + "\n" for r in extended))
+    return audit(copy)
+
+
+def test_the_dataset_audits_clean(dataset):
+    from icm.audit.contract import audit
+
+    assert audit(dataset) == []
+
+
+@pytest.mark.parametrize("change, finding", [
+    (lambda gt, ext: gt.update(content_topic="weather"), "content_topic"),
+    (lambda gt, ext: ext["label_evidence"]["content_topic"].update(cue="no such phrase"), "cue is not in the text"),
+    (lambda gt, ext: gt.update(sentiment_label="neutral"), "sentiment_label 'neutral' disagrees with its evidence"),
+    (lambda gt, ext: ext["label_evidence"]["sentiment_label"].update(sentence="No such sentence."),
+     "sentence is not in the text"),
+    (lambda gt, ext: ext.pop("label_evidence"), "has no label_evidence"),
+])
+def test_audit_catches_broken_topic_or_sentiment(dataset, tmp_path, change, finding):
+    findings = _break(dataset, tmp_path, change)
+    assert any(finding in f for f in findings), findings

@@ -591,6 +591,8 @@ def test_correspondence_scores_perfectly_on_dojos_profile_and_schemas(profile, t
             continue
         subclass = row["expected_subclass"]
         truth = decode_fields(row["gt_fields"], dict(CORRESPONDENCE.field_types))
+        # all 13 fields go in as the truth, the two profile-only ones included
+        assert len(truth) == 13 and truth["content_topic"] and truth["sentiment_label"], row["filename"]
         where = (row["filename"], subclass)
         full = score_extraction(profile, CORRESPONDENCE.key, truth, truth, doc_text=text[row["filename"]],
                                 subclass=subclass)
@@ -635,6 +637,12 @@ def test_correspondence_imports_into_dojo_with_its_split(tmp_path):
     assert {r["doc_class"] for r in rows} == {"insurance_claim", "correspondence"}
     corr = [r for r in rows if r["doc_class"] == "correspondence"]
     assert {r["subclass"] for r in corr} == set(contract_subclasses("correspondence"))
+    truth = {r["document_id"]: r for r in map(json.loads, (data / "ground_truth.jsonl").read_text().splitlines())}
+    for r in corr:
+        want = truth[r["document_id"]]["gt_fields"]
+        for field in ("content_topic", "sentiment_label"):
+            assert r["fields"][field]["presence"] == "populated", (r["document_id"], field)
+            assert r["fields"][field]["value"] == want[field], (r["document_id"], field)
     index = {r["document_id"]: CorpusEntry(document_id=r["document_id"], doc_class=r["doc_class"],
                                            subclass=r["subclass"], split=r["split"]) for r in rows}
     split_dir = layout / summary["split"]["path"]

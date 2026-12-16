@@ -574,7 +574,7 @@ def complete(t: Thread, scenario: str, subclass: str, variant: str, layout: Doc,
         tone, sentence = t.facts.get("tone", "neutral"), t.facts.get("tone_sentence")
     assert (sentence is None) == (tone == "neutral") and (sentence is None or sentence in text)
     return (values | {"content_topic": topic, "sentiment_label": tone},
-            {"content_topic": {"cue": cue}, "sentiment_label": {"sentence": sentence}})
+            topics.evidence(cue, sentence))
 
 
 def matter_id(seed: int, index: int) -> str:

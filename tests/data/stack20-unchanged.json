@@ -158,5 +158,14 @@
   "other-bin": {
    "other_mail.n_matters": 40
   }
- }
+ },
+ "boundary_text": {
+  "icm-s20261207-other-000008-dunning-letter.txt": "77b4ef60c21d7a44f33de716118d4e36b56904073e6fe1f10cb0c21a76922785",
+  "icm-s20261207-other-000009-dunning-letter-16.txt": "b17cad9207e7d32471337654035c694b60869b04bc63a6622762c24810896024",
+  "icm-s20261207-other-000011-dunning-letter.txt": "a27cc7a7b4936094a93aadbb826de27d05f01329ba0db8b9b43bf706ab957d23",
+  "icm-s20261207-other-000031-invoice-email.txt": "68005e2a09d31467c93e9966a29dcf1b1990df72bb1e381b59b0e69d6c9dcef2",
+  "icm-s20261207-other-000035-invoice-email-2.txt": "1a60497e4e0da5269a163b465721c9f35a3328f73dd25e4f9c6f35c418aede80",
+  "icm-s20261207-other-000039-dunning-letter.txt": "e5dd8e597149934b47e3c7cd7c2faf61735a2dd5cf7a18e1c45b58a67185f891"
+ },
+ "boundary_text_note": "sha256 of doc_text of the other-bin config's invoice emails and dunning letters (correspondence rows), recorded from the base commit with the overrides above."
 }

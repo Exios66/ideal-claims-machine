@@ -27,7 +27,7 @@ from ..rng import substream
 from ..templates.attachments import _base_values
 from ..world import reference as ref
 from ..world.sampler import sample_claim
-from . import world
+from . import topics, world
 from .matter import MailDocument
 
 #: Claim indices for the notes' claim worlds: far from any dataset's claims and from the strays'.
@@ -45,7 +45,7 @@ def _evidence(cue: str, d: Doc) -> dict:
     from ..render.to_text import render_text
 
     assert cue in render_text(d).text()
-    return {"content_topic": {"cue": cue}, "sentiment_label": {"sentence": None}}
+    return topics.evidence(cue, None)
 
 
 def _reclaim(doc_class: str, group: str, risk: str) -> dict:

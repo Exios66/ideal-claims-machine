@@ -323,6 +323,26 @@ class (`tests/test_mailroom_dojo.py::test_foreign_documents_and_panning_seeds_sc
 The ask: score the DFE's `foreign_document` flag and detach against the package's `foreign`
 list, and report the `other` rate on `panning_seed` documents beside `must_be_other` recall.
 
+### 14. Topic and tone on correspondence
+
+Every correspondence document, typed and handwritten, thread and boundary mail, now carries
+`content_topic` (11 values) and `sentiment_label` (`neutral`, `positive`, `negative`), the two
+fields of the mailroom-dataset profile's `correspondence` class that `scoring.yaml` does not list.
+Each is labelled by construction: the topic is fixed by what the document is about, and the tone
+is a drawn sentence the document prints (none for neutral). The evidence, a topic cue and the tone
+sentence, is printed in `doc_text` and recorded in `extended.jsonl` under `label_evidence`. Damage
+to the text never relabels either field. The ground truth fed back with all 13 fields scores 1.0
+on every subclass, and the Hub import reads both as `populated`
+(`tests/test_mailroom_dojo.py`).
+
+The asks:
+
+1. Admit `content_topic` and `sentiment_label` to correspondence scoring when dojo chooses to: the
+   generator already labels them, and `configs/mailroom-balance.yaml` reaches every topic and
+   every sentiment (`icm coverage` lists both).
+2. Until then, leave them unscored; the generator's pin test fails if `scoring.yaml` changes the
+   scored set, so the change is seen on the next pin bump.
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the
