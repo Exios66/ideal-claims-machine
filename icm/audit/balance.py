@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from ..classes import REGISTRY, spec_for
+from ..schema import contract
 
 #: The config block whose stream writes every emitted subclass of a class. A class written only in
 #: passing (correspondence from the other bin's boundary pairs) binds only the subclasses it wrote.
@@ -38,6 +39,15 @@ STREAM_OF_CLASS = {"correspondence": "correspondence_mail", "other": "other_mail
 
 #: The set a document of a dataset without experiment sets is counted under: its Hub split.
 UNASSIGNED = "unassigned:{split}"
+
+
+def _asked_for_subclasses(config: dict[str, Any]) -> set[str]:
+    """The insurance_claim subclasses of the lines the config weights above zero; a manifest with
+    no ``lob_weights`` means the config default."""
+    from ..config import GenConfig
+
+    weights = config.get("lob_weights") or GenConfig.model_fields["lob_weights"].default
+    return {contract.subclass_for(k) for k, w in weights.items() if w > 0 and k in contract.SUBCLASS_BY_LINE}
 
 
 def _read(path: Path) -> list[dict[str, Any]]:
@@ -157,6 +167,9 @@ def coverage(dataset: str | Path, baseline: str | Path | None = None, *, floor: 
         stream = STREAM_OF_CLASS.get(key)
         bound[key] = (set(spec_for(key).emitted_subclasses) if stream is None or config.get(stream)
                       else {sc for c, sc, _ in ours if c == key})
+        if key == contract.DOC_TYPE:
+            # A floor binds only what the config asks for: the subclasses of lines it weights.
+            bound[key] &= _asked_for_subclasses(config)
         pairs = sorted(set(pairs) | {(key, sc) for sc in bound[key]})
     our_sets = {s for _, _, s in ours}
     table = []

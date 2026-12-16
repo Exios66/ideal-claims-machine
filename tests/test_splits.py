@@ -15,6 +15,7 @@ from icm.classes import REGISTRY, spec_for
 from icm.config import GenConfig
 from icm.export.mailroom import split_of, write_dataset
 from icm.render import skins
+from icm.schema import contract
 from pydantic import ValidationError
 
 from .conftest import LOBS
@@ -224,3 +225,20 @@ def test_coverage_fails_a_missed_floor_or_ceiling(dataset):
     report = coverage(dataset, floor=10_000, max_dominant=0.0)
     assert any("< floor 10000" in f for f in report["failures"])
     assert any("insurance_claim.claim_type" in f for f in report["failures"])
+    # A floor binds only the subclasses of lines the config weights: no failure names the others.
+    asked = {contract.subclass_for(k) for k, w in CFG.lob_weights.items() if w > 0}
+    named = {f.split()[0].split("/")[1] for f in report["failures"] if f.startswith("insurance_claim/")}
+    assert named <= asked and not any("/carrier " in f for f in report["failures"])
+
+
+def test_a_floor_binds_only_the_lines_the_config_weights(tmp_path):
+    from icm.audit.balance import coverage
+
+    write_dataset(GenConfig(n_claims=6, seed=3, lob_weights={"auto": 1.0}), tmp_path)
+    report = coverage(tmp_path, floor=1)
+    assert report["failures"] == []
+    # A weighted line the dataset failed to produce still fails the floor.
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    manifest["config"]["lob_weights"]["medicare_pde"] = 1.0
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    assert [f for f in coverage(tmp_path, floor=1)["failures"] if f.startswith("insurance_claim/pde ")]
