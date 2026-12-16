@@ -325,13 +325,25 @@ overrides the count.
 such as `energy_market`, `legal_contracts`, `scheduling`) and `sentiment_label` (`neutral`,
 `positive`, `negative`). Both are fields of dojo's mailroom-dataset profile that its scoring does
 not score yet, so the generator labels them but they are not among the 11 scored fields. The topic
-is fixed by what the document is about, never drawn on its own; the tone is drawn per thread
-document from the tones it allows (a demand or a vendor dispute is negative) and printed as one
-sentence after the body line, with no sentence for a neutral tone. Courtesy notes carry their tone
-in their body. Single memos and notices draw a subject area, so the energy, IT and regulatory
-topics occur. The evidence for both is printed in the document and recorded in the extended row's
+is fixed by what the document is about, never drawn on its own, and every topic comes with a printed
+cue; the tone is drawn per thread document from the tones it allows (a thread's demands and a vendor
+dispute are negative; a kickoff or launch document and a press release are positive or neutral) and
+printed as one sentence after the body line, with no sentence for a neutral tone. The sentences are
+keyed by context (`dispute`, `project`, `announcement`, `general`), so the wording of a delay or of
+disappointment is only ever printed by a dispute's documents. Courtesy notes carry their tone
+in their body. Single memos, notices and press releases draw a subject area, so the energy, IT,
+regulatory and announcement topics occur (a launch's press release is `marketing_clients`, a
+stand-alone one is that or a company announcement). The evidence for both is printed in the document and recorded in the extended row's
 `label_evidence` (the topic's `cue` and the tone's `sentence`); `icm audit` checks that it is
-there. Text and scan damage never relabel either field. The invoice email and dunning letter of
+there, and that the label is one the generator can produce from it (the sentence is one of the tone's
+lines, the cue one the topic prints). At T1-T4 and Q2-Q5 the cue and sentence may not survive in
+`doc_text`; the audit checks them against the clean text where it is kept (T0/Q1 `doc_text`, Q2-Q5
+`clean_text`), and the labels stay populated at every grade. Text and scan damage never relabel
+either field. A cue states its own document's topic but can also appear in sibling documents of the
+same thread (a kickoff memo prints "kickoff meeting", the meeting request's cue). **Convention:** the
+Hub snapshot's annotators use `general_business` as a catch-all (its demands are mostly
+`general_business`; here they are `finance_earnings`), so dojo may want to remap before admitting the
+fields to scoring. The invoice email and dunning letter of
 the other bin are `finance_earnings`, `neutral`, with no new text.
 
 **Panning seeds.** With `correspondence_mail.panning_seed_rate`, a thread also carries one document

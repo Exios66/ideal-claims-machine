@@ -41,7 +41,7 @@ ORG_KINDS = ("Logistics Inc.", "Health Partners", "Manufacturing Co.", "Property
 FIRMS = ("Ashcombe & Rowe LLP", "Pellingham Strand LLP", "Daventry Holt & Marsh", "Quarles Fenwick LLP")
 PRODUCTS = ("ergonomic office chairs", "laptop docking stations", "commercial dishwashers", "LED fixtures",
             "warehouse shelving units", "network printers")
-PROJECTS = ("Larkspur", "Meridian", "Bluefin", "Harbor Light", "Cedar Ridge", "Northstar")
+PROJECTS = topics.PROJECT_NAMES
 POLICIES = ("remote work policy", "travel and expense policy", "building access policy", "records retention policy")
 LAUNCHES = ("a same-day delivery service", "a patient appointment app", "a downtown flagship location",
             "a rewards checking account")
@@ -458,7 +458,8 @@ def press_release(t: Thread, scenario: str) -> tuple[Doc, dict]:
     urgency = _urgency(t, "press_release")
     launch = t.facts.setdefault("launch", t.rng.choice(LAUNCHES))
     city = t.rng.choice(("Ashford Falls", "Greywater", "Ironbridge", "Jasper Point"))
-    headline = f"{t.ours} announces {launch}"
+    company = t.facts.get("area") == "announcements"
+    headline = f"{t.ours} announces a new office in {city}" if company else f"{t.ours} announces {launch}"
     contact = world.person(t.rng)
     d = Doc("press_release", "report", title="Press release")
     d.issuer = t.ours
@@ -468,9 +469,10 @@ def press_release(t: Thread, scenario: str) -> tuple[Doc, dict]:
            role="note")
     d.line(F("subject_matter", headline), role="title")
     d.line([f"{city.upper()}, ", F("communication_date", sent.isoformat()),
-            f" -- {t.ours} today announced {launch}, available to customers this quarter."])
+            f" -- {t.ours} today announced it is opening a new office in {city}, its first outside the region."
+            if company else f" -- {t.ours} today announced {launch}, available to customers this quarter."])
     _tone(d, t)
-    d.line(f"\"This is a milestone for our customers,\" said {t.a.name}, {t.a.title}.")
+    d.line(f"\"This is a milestone for our {'company' if company else 'customers'},\" said {t.a.name}, {t.a.title}.")
     d.blank()
     d.line(f"Media contact: {contact}, press@{world.slug(t.ours)}.example", role="note")
     return d, _values("press_release", t.ours, None, sent, headline, urgency=urgency, intent="press_communication",
@@ -606,8 +608,11 @@ def generate_correspondence(cfg) -> Iterator[MailMatter]:
             hand_rng = substream(cfg.seed, "correspondence-hand", index, position)
             plan = None
             # Its tone comes from a stream of its own too, and is on the thread while the template runs.
-            t.facts |= topics.draw_tone(scenario, subclass, substream(cfg.seed, "correspondence-tone", index, position))
-            if subclass in handwritten.TEMPLATES and hand_rng.random() < cc.handwritten_rate:
+            # Whether it is handwritten is known first (its stream is its own), so the tone can follow the layout.
+            by_hand = subclass in handwritten.TEMPLATES and hand_rng.random() < cc.handwritten_rate
+            t.facts |= topics.draw_tone(scenario, subclass, substream(cfg.seed, "correspondence-tone", index, position),
+                                        hand=by_hand)
+            if by_hand:
                 layout, values, plan = handwritten.write(t, scenario, subclass, None, hand_rng)
             else:
                 layout, values = TEMPLATES[subclass](t, scenario)

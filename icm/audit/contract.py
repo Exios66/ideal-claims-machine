@@ -144,6 +144,7 @@ def _evidence_findings(row: dict[str, Any], ext: dict[str, Any], text: str) -> l
     neutral one has none. ``text`` is the text the evidence was printed in (``doc_text`` at T0/Q1, a
     scan's clean text at Q2-Q5)."""
     from ..export.mail import decode_fields
+    from ..mail import topics
 
     if row["expected"] != "correspondence":
         return []
@@ -160,12 +161,18 @@ def _evidence_findings(row: dict[str, Any], ext: dict[str, Any], text: str) -> l
     cue = (evidence.get("content_topic") or {}).get("cue")
     if not isinstance(cue, str) or cue not in text:
         findings.append(where + "content_topic cue is not in the text")
+    elif not topics.cue_supports(value["content_topic"], cue):
+        findings.append(where + f"content_topic {value['content_topic']!r} cannot state the cue {cue!r}: "
+                        "it is not a phrase the generator prints for that topic")
     sentence = (evidence.get("sentiment_label") or {}).get("sentence")
     if (sentence is None) != (value["sentiment_label"] == "neutral"):
         findings.append(where + f"sentiment_label {value['sentiment_label']!r} disagrees with its evidence "
                         f"(tone sentence {sentence!r})")
     elif sentence is not None and sentence not in text:
         findings.append(where + "sentiment_label sentence is not in the text")
+    elif sentence is not None and sentence not in topics.sentences_for(value["sentiment_label"]):
+        findings.append(where + f"sentiment_label {value['sentiment_label']!r} is not one of the tones of its "
+                        f"sentence {sentence!r}")
     return findings
 
 

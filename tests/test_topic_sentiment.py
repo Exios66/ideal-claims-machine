@@ -12,6 +12,7 @@ from icm.classes.registry import CORRESPONDENCE, INSURANCE_CLAIM, OTHER, SENTIME
 from icm.config import CorrespondenceMailConfig, GenConfig, OtherMailConfig, load_config
 from icm.export.mail import decode_fields
 from icm.export.mailroom import write_dataset
+from icm.mail import topics
 from icm.mail.correspondence import generate_correspondence
 from icm.mail.topics import SUBJECT_AREAS, TONE_LINES, tones_for
 
@@ -39,6 +40,7 @@ CFG = GenConfig(n_claims=6, seed=83, lob_weights={lob: 1.0 for lob in LOBS},
                 other_mail=OtherMailConfig(n_matters=40, hard_positive_rate=0.6, pair_rate=0.6))
 UNCHANGED = json.loads((Path(__file__).parent / "data" / "stack20-unchanged.json").read_text())
 ALL_TONE_LINES = {line for lines in TONE_LINES.values() for line in lines}
+DISPUTE_WORDS = ("delay", "resolved", "disappointed")
 
 
 def _read(path: Path) -> list[dict]:
@@ -90,10 +92,40 @@ def test_tone_lines_follow_the_tone(rows):
         if tone == "neutral":
             assert not printed
         else:
-            assert len(printed) == 1 and printed <= set(TONE_LINES[tone]), (tone, printed)
+            assert len(printed) == 1 and printed <= topics.sentences_for(tone), (tone, printed)
             assert ext["label_evidence"]["sentiment_label"]["sentence"] in printed
         seen[tone] += 1
     assert set(seen) == set(SENTIMENTS)
+
+
+def test_tone_sentences_belong_to_their_documents_context(rows):
+    """A tone sentence comes from its context's lines, and dispute wording is only ever printed by
+    dispute-context documents (a kickoff memo is never 'delayed', a renewal letter never 'disappointed')."""
+    contexts, dispute = Counter(), 0
+    for gt, ext, text in rows:
+        sentence = ext["label_evidence"]["sentiment_label"]["sentence"]
+        scenario = ext["expectations"].get("scenario")
+        if gt["expected_subclass"] == "other" or scenario is None:
+            continue
+        context = topics.context_of(scenario, gt["expected_subclass"])
+        if sentence is None:
+            continue
+        tone = _values(gt)["sentiment_label"]
+        assert sentence in TONE_LINES[context, tone], (scenario, gt["expected_subclass"], sentence)
+        printed = {line for line in ALL_TONE_LINES if line in text}
+        assert printed == {sentence}
+        if any(w in sentence.lower() for w in DISPUTE_WORDS):
+            assert context == "dispute", (scenario, gt["expected_subclass"], sentence)
+            dispute += 1
+        contexts[context] += 1
+    assert set(contexts) == {"dispute", "project", "announcement", "general"} and dispute > 10
+
+
+def test_dispute_wording_lives_only_in_dispute_lines():
+    for (context, tone), lines in TONE_LINES.items():
+        for line in lines:
+            assert (context == "dispute") == any(w in line.lower() for w in DISPUTE_WORDS), (context, line)
+    assert {tone for context, tone in TONE_LINES if context == "dispute"} == {"negative"}
 
 
 def test_courtesy_notes_carry_their_tone_in_their_body(rows):
@@ -181,12 +213,76 @@ def test_single_memos_and_notices_draw_their_subject_areas():
     assert areas["notice"] == set(SUBJECT_AREAS["single_notice"])
 
 
+def test_contexts():
+    assert topics.context_of("vendor_dispute", "email") == topics.context_of("single_demand", "demand") == "dispute"
+    assert topics.context_of("kickoff", "attorney_demand") == "dispute"
+    assert topics.context_of("kickoff", "memo") == topics.context_of("launch", "email") == "project"
+    assert topics.context_of("single_press", "press_release") == topics.context_of("launch", "press_release") == "announcement"
+    assert topics.context_of("single_letter", "letter") == topics.context_of("policy_change", "notice") == "general"
+
+
+def test_the_pairs_the_audit_accepts():
+    assert topics.cue_supports("general_business", "Project Northstar")
+    assert topics.cue_supports("energy_market", "electricity rate") and topics.cue_supports("hr_personnel", "loss")
+    assert topics.cue_supports("marketing_clients", "available to customers")
+    assert topics.cue_supports("finance_earnings", "invoice") and topics.cue_supports("hr_personnel", "remote work policy")
+    assert not topics.cue_supports("scheduling", "file suit") and not topics.cue_supports("legal_contracts", "Project Northstar")
+    assert not topics.cue_supports("scheduling", "Project ")
+    assert topics.sentences_for("neutral") == frozenset()
+    assert topics.COURTESY["thanks"]["typed"] in topics.sentences_for("positive")
+    assert topics.COURTESY["condolence"]["hand"] in topics.sentences_for("negative")
+    assert not topics.sentences_for("positive") & topics.sentences_for("negative")
+
+
+def test_single_press_releases_draw_what_they_announce():
+    cfg = CFG.model_copy(update={"correspondence_mail": CorrespondenceMailConfig(
+        n_matters=60, scenario_weights={"single_press": 1, "launch": 1}, handwritten_rate=0.0)})
+    seen = Counter()
+    for m in generate_correspondence(cfg):
+        d = m.documents[-1]
+        assert d.subclass == "press_release"
+        topic = d.label.fields["content_topic"].value
+        cue = d.evidence["content_topic"]["cue"]
+        assert cue in d.label.doc_text and topics.cue_supports(topic, cue)
+        seen[m.documents[0].subclass == "email", topic] += 1  # launch threads open with an email
+    assert seen.keys() == {(True, "marketing_clients"), (False, "marketing_clients"), (False, "announcements")}
+
+
 def test_allowed_tones():
     assert tones_for("vendor_dispute", "letter") == ("negative",)
     assert tones_for("single_demand", "demand") == tones_for("kickoff", "attorney_demand") == ("negative",)
     assert tones_for("launch", "press_release") == tones_for("launch", "email") == ("positive", "neutral")
+    assert tones_for("kickoff", "memo") == tones_for("kickoff", "meeting_request") == ("positive", "neutral")
+    assert tones_for("kickoff", "email") == ("positive",)
+    assert tones_for("single_meeting", "meeting_request") == ("positive", "neutral")
+    assert tones_for("single_press", "press_release") == ("positive", "neutral")
+    # A handwritten visit letter opens by thanking: positive only. A handwritten dispute letter is negative.
+    assert tones_for("single_letter", "letter", hand=True) == ("positive",)
+    assert tones_for("single_letter", "letter") == ("neutral", "positive", "negative")
+    assert tones_for("vendor_dispute", "letter", hand=True) == ("negative",)
     assert tones_for("policy_change", "memo") == ("neutral", "positive", "negative")
     assert tones_for("courtesy", "other") is None
+
+
+def test_a_whole_dataset_swap_is_caught(dataset, tmp_path):
+    """Swapping every positive and negative label, and relabelling legal_contracts as scheduling."""
+    import shutil
+
+    from icm.audit.contract import audit
+
+    copy = tmp_path / "swapped"
+    shutil.copytree(dataset, copy)
+    truth = _read(copy / "ground_truth.jsonl")
+    flip = {"positive": "negative", "negative": "positive"}
+    for r in truth:
+        if r["expected"] == "correspondence":
+            g = r["gt_fields"]
+            g["sentiment_label"] = flip.get(g["sentiment_label"], g["sentiment_label"])
+            if g["content_topic"] == "legal_contracts":
+                g["content_topic"] = "scheduling"
+    (copy / "ground_truth.jsonl").write_text("".join(json.dumps(r) + "\n" for r in truth))
+    findings = audit(copy)
+    assert any("is not one of the" in f for f in findings) and any("cannot state" in f for f in findings)
 
 
 def test_forwarded_email_cue_is_in_its_own_part(rows):
@@ -326,6 +422,11 @@ def test_the_dataset_audits_clean(dataset):
     (lambda gt, ext: ext["label_evidence"]["sentiment_label"].update(sentence="No such sentence."),
      "sentence is not in the text"),
     (lambda gt, ext: ext.pop("label_evidence"), "has no label_evidence"),
+    # A label swapped to another valid value, its evidence left as it was printed.
+    (lambda gt, ext: gt.update(sentiment_label="positive" if gt["sentiment_label"] == "negative" else "negative"),
+     "is not one of the"),
+    (lambda gt, ext: gt.update(content_topic="scheduling" if gt["content_topic"] != "scheduling" else "regulatory"),
+     "cannot state"),
 ])
 def test_audit_catches_broken_topic_or_sentiment(dataset, tmp_path, change, finding):
     findings = _break(dataset, tmp_path, change)

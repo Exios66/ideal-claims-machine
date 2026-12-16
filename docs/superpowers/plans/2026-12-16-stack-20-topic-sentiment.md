@@ -18,7 +18,7 @@
 ## Global Constraints
 
 - No GitHub Actions. Verify locally: `scripts/check.sh`, which lints first with the pinned ruff, then the full suite with `ICM_MAILROOM_DOJO_SRC=/home/user/exios66/mailroom-dojo`, from `.venv`.
-- **No session links anywhere** (the repo rule in PR 18's `CLAUDE.md`): no claude.ai session, share or chat link, no `session_…` id and no `Claude-Session` trailer in commits, PR text or files. Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` only.
+- **No session links anywhere** (the repo rule in PR 18's `CLAUDE.md`): no claude.ai session, share or chat link, no `session_…` id and no `Claude-Session` trailer in commits, PR text or files. Commits end with the `Co-Authored-By` trailer only.
 - No model identifiers in the repository.
 - Deterministic bytes per config.
 - Claim rows, packages, DFE rows and the `other` class's own rows are byte-identical to the base branch for every config in `configs/`. Correspondence rows change only in three ways:

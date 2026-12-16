@@ -335,6 +335,12 @@ to the text never relabels either field. The ground truth fed back with all 13 f
 on every subclass, and the Hub import reads both as `populated`
 (`tests/test_mailroom_dojo.py`).
 
+The convention: topics are fixed by what each generated document is about, with a printed cue
+(a launch's press release is `marketing_clients`; a demand, even a payment demand, is
+`finance_earnings`). The Hub snapshot's annotators use `general_business` as a catch-all (demands
+are mostly `general_business` there), so dojo may want to remap before admitting the field to
+scoring. Tone sentences are keyed by context, so dispute wording appears only in dispute documents.
+
 The asks:
 
 1. Admit `content_topic` and `sentiment_label` to correspondence scoring when dojo chooses to: the

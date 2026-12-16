@@ -37,7 +37,7 @@ The CMS contract is read from mailroom-dojo at the commit pinned in `icm/schema/
 - Every populated `id`/`name`/`date` label is verbatim in `doc_text`, and every `money` label is printed as `$1,234.56`.
 - The ground truth fed back scores 1.0 under dojo's scorer, with verified precision 1.0, for every subclass. CMS rows are scored with their own subclass, so dojo applies `cms_desynpuf`.
 - `icm audit` reports 0 findings, and dojo's Hub importer accepts every row (`unparseable_gt_fields == []`, every text verified).
-- **No session links anywhere** (the repo rule in PR 18's `CLAUDE.md`): no claude.ai session, share or chat link, no `session_…` id and no `Claude-Session` trailer in commits, PR text or files. Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` only. No model identifiers in the repository.
+- **No session links anywhere** (the repo rule in PR 18's `CLAUDE.md`): no claude.ai session, share or chat link, no `session_…` id and no `Claude-Session` trailer in commits, PR text or files. Commits end with the `Co-Authored-By` trailer only. No model identifiers in the repository.
 - Push after every task, as a stacked draft PR.
 
 ## Decisions (the executor cannot make these alone)
