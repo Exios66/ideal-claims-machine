@@ -348,12 +348,35 @@ def test_experiment_sets_import_into_dojo(tmp_path, bundles):
 def test_correspondence_spec_matches_the_profile(profile):
     from icm.classes.registry import CORRESPONDENCE
 
-    assert profile.field_types("correspondence") == dict(CORRESPONDENCE.field_types)
+    scored = {n: t for n, t in CORRESPONDENCE.field_types.items() if n in CORRESPONDENCE.scored}
+    assert profile.field_types("correspondence") == scored
     assert profile.require_class("correspondence").subclasses.tokens == CORRESPONDENCE.known_subclasses
     for field, ours in CORRESPONDENCE.vocabularies.items():
+        if field not in CORRESPONDENCE.scored:
+            continue
         assert profile.label_vocabulary("correspondence", field).tokens == ours, field
     core = _yaml(SCHEMAS / "correspondence" / "core.v3.yaml")
     assert tuple(f["name"] for f in core["fields"]) == CORRESPONDENCE.core_fields
+
+
+def test_correspondence_fields_match_the_client_profile():
+    from icm.classes.registry import CORRESPONDENCE
+
+    fields = _yaml(CLIENT / "profile.yaml")["classes"]["correspondence"]["fields"]
+    assert {n: f["type"] for n, f in fields.items()} == dict(CORRESPONDENCE.field_types)
+    assert len(fields) == 13
+
+
+def test_topics_and_sentiments_are_the_datasets():
+    from icm.classes.registry import CORRESPONDENCE, SENTIMENTS, TOPICS
+
+    snapshot = ROOT / "labels" / "hub-ccd040f6" / "documents.jsonl"
+    if not snapshot.is_file():
+        pytest.skip("label snapshot not available")
+    rows = [json.loads(line) for line in snapshot.read_text(encoding="utf-8").splitlines() if line.strip()]
+    fields = [r["fields"] for r in rows if r["doc_class"] == CORRESPONDENCE.key]
+    assert {f["content_topic"]["value"] for f in fields} == set(TOPICS)
+    assert {f["sentiment_label"]["value"] for f in fields} == set(SENTIMENTS)
 
 
 def test_the_specialists_are_dojos():

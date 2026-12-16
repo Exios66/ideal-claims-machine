@@ -183,7 +183,7 @@ def test_every_template_renders_with_every_scenario():
             t = _thread(random.Random(3), date(2026, 10, 1), heldout=True)
             _, values = make(t, scenario)
             values.pop("_variant", None)
-            assert values["communication_type"] == subclass and set(values) == set(CORRESPONDENCE.field_types)
+            assert values["communication_type"] == subclass and set(values) == set(CORRESPONDENCE.scored)  # topic and tone come in stack 20, task 2
             assert values["intent"] in CORRESPONDENCE.vocabularies["intent"]
 
 

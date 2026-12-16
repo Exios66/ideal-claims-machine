@@ -326,7 +326,14 @@ def _mapped_status(clean: str, d: Degraded, s: int, e: int) -> tuple[str, tuple[
     return "degraded", (ns, ne)
 
 
+#: Labels of the document as a whole: damage to the text never relabels them (as with a claim's
+#: ``claim_type`` and ``intent``).
+DOCUMENT_LEVEL_FIELDS = frozenset({"content_topic", "sentiment_label"})
+
+
 def _relabel_field(name: str, label: FieldLabel, clean: str, d: Degraded) -> FieldLabel:
+    if name in DOCUMENT_LEVEL_FIELDS:
+        return label
     if not label.spans:
         return label
     graded = []  # (canonical, status, new span)
