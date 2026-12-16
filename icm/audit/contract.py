@@ -72,6 +72,18 @@ def audit(dataset_dir: str | Path) -> list[str]:
                 if text[start:end] != printed:
                     findings.append(f"{name}: {field} span does not hold its printed value")
 
+    # The evidence for topic and tone is read where it was printed: doc_text at T0/Q1, the scan's
+    # clean text at Q2-Q5. T1-T4 keep no clean text, so nothing is checked there.
+    renditions = _read(root / "renditions.jsonl") if (root / "renditions.jsonl").exists() else []
+    scan_text = {r["filename"]: r["clean_text"] for r in renditions if "clean_text" in r}
+    if generated.get("text_grade", "T0") == "T0":
+        scanned = generated.get("image_grade", "Q1") != "Q1"
+        for row in truth:
+            name = row["filename"]
+            if name in extended and (not scanned or name in scan_text):
+                findings += _evidence_findings(row, extended[name], scan_text[name] if scanned
+                                               else default.get(name, {}).get("doc_text", ""))
+
     ids = {r["document_id"] for r in truth}
     for matter, rows in by_matter.items():
         sets = {extended.get(r["filename"], {}).get("set") for r in rows}
@@ -119,6 +131,48 @@ def audit(dataset_dir: str | Path) -> list[str]:
                 decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
             findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
     findings += _audit_determinations(truth, default, determinations)
+    return findings
+
+
+#: The labels of a correspondence document that carry printed evidence (``label_evidence``).
+EVIDENCED_FIELDS = ("content_topic", "sentiment_label")
+
+
+def _evidence_findings(row: dict[str, Any], ext: dict[str, Any], text: str) -> list[str]:
+    """A correspondence row's topic and tone against the evidence it printed: both fields are
+    populated, the topic's cue is in ``text``, a non-neutral tone has its sentence in ``text`` and a
+    neutral one has none. ``text`` is the text the evidence was printed in (``doc_text`` at T0/Q1, a
+    scan's clean text at Q2-Q5)."""
+    from ..export.mail import decode_fields
+    from ..mail import topics
+
+    if row["expected"] != "correspondence":
+        return []
+    where = f"{row['filename']}: "
+    try:
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        value = decode_fields(row["gt_fields"], {f: "label" for f in EVIDENCED_FIELDS})
+    except (KeyError, TypeError, ValueError):
+        return []  # reported by the row checks
+    findings = [where + f"{f} is not populated" for f in EVIDENCED_FIELDS if presence.get(f) != "populated"]
+    evidence = ext.get("label_evidence")
+    if not isinstance(evidence, dict):
+        return findings + [where + "has no label_evidence for content_topic and sentiment_label"]
+    cue = (evidence.get("content_topic") or {}).get("cue")
+    if not isinstance(cue, str) or cue not in text:
+        findings.append(where + "content_topic cue is not in the text")
+    elif not topics.cue_supports(value["content_topic"], cue):
+        findings.append(where + f"content_topic {value['content_topic']!r} cannot state the cue {cue!r}: "
+                        "it is not a phrase the generator prints for that topic")
+    sentence = (evidence.get("sentiment_label") or {}).get("sentence")
+    if (sentence is None) != (value["sentiment_label"] == "neutral"):
+        findings.append(where + f"sentiment_label {value['sentiment_label']!r} disagrees with its evidence "
+                        f"(tone sentence {sentence!r})")
+    elif sentence is not None and sentence not in text:
+        findings.append(where + "sentiment_label sentence is not in the text")
+    elif sentence is not None and sentence not in topics.sentences_for(value["sentiment_label"]):
+        findings.append(where + f"sentiment_label {value['sentiment_label']!r} is not one of the tones of its "
+                        f"sentence {sentence!r}")
     return findings
 
 

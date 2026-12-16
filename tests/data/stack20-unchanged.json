@@ -1,0 +1,171 @@
+{
+ "base_commit": "93a3375",
+ "configs": {
+  "foreign-panning": {
+   "bundles.jsonl": {
+    "rows": 20,
+    "sha256": "e94895a64a95d3fdd8cd042e8effe2b4a69f1a625e9635f96db9a1bf78258005"
+   },
+   "bundles_default.jsonl": {
+    "rows": 20,
+    "sha256": "6225532057900cd07f35f34a3ab240ebb7b38251ce3a27151708cc9ee8d0f36a"
+   },
+   "bundles_ground_truth.jsonl": {
+    "rows": 20,
+    "sha256": "0e3a721e0c6be020c4c21b4c20900f5cfcbd4d7c8d07bc1ab8a104cba1b5bda9"
+   },
+   "claims.jsonl": {
+    "rows": 10,
+    "sha256": "feb09e6e3c568c12b77e9f93aa4791dbcd07e83aa7a376594536778c41ba9d94"
+   },
+   "default.jsonl": {
+    "rows": 79,
+    "sha256": "4cce8b6237986d31896de1e0b2cf8a6277059ec2b4d240414ce28b51c355eb7b"
+   },
+   "defects.jsonl": {
+    "rows": 6,
+    "sha256": "90e375d876d40a581cdc71c768a040b5eceb60a383bc5bbd44415323e5a32cce"
+   },
+   "dfe.jsonl": {
+    "rows": 33,
+    "sha256": "de4850aed4db9822ed9c3fddcf5ac584cd08553c3a69b00eb90f0031ab0b0460"
+   },
+   "extended.jsonl": {
+    "rows": 79,
+    "sha256": "62a4770fd5724a87533484f8fe10a4c54164b4133a151d6c1bc5599897c6a093"
+   },
+   "ground_truth.jsonl": {
+    "rows": 79,
+    "sha256": "63f2b21f5fde04cb4c3331c95404fa4c6cd5f486a1158706959867431d5a56fb"
+   },
+   "other_bin.jsonl": {
+    "rows": 15,
+    "sha256": "9defbc6614db25c7e7acc50bf21f65eaa7182f2963d87d64be0af4ddf7d94429"
+   },
+   "packages.jsonl": {
+    "rows": 10,
+    "sha256": "8a639a4e3e5b9c8db292b5f7cf6f4215cb3d49ee5f940a76069836ecdd83eed5"
+   },
+   "splits/icm-v1/assignments.jsonl": {
+    "rows": 125,
+    "sha256": "a4e76cb32c8fa1406edca54d0ea0720d19c689823e903a06c6f7cec66ea94b46"
+   }
+  },
+  "other-bin": {
+   "bundles.jsonl": {
+    "rows": 20,
+    "sha256": "c2a22cee00370a26f29928f4e66ca06aae945d8f037315653cc9e5d986d937e7"
+   },
+   "bundles_default.jsonl": {
+    "rows": 20,
+    "sha256": "74ee79e1a8c76713b3e873d6d6bc19297866df48e9d161536bb0a6877b150206"
+   },
+   "bundles_ground_truth.jsonl": {
+    "rows": 20,
+    "sha256": "3df25229b00cb47748490e352293310db77d035c689b9cfc631607aade5f4ae4"
+   },
+   "claims.jsonl": {
+    "rows": 10,
+    "sha256": "93db777bae94d62c623fb0e35c10c07b1a185ffbdc4dc2b7c15b185750e04419"
+   },
+   "default.jsonl": {
+    "rows": 89,
+    "sha256": "baa7457b1f973b265763e6522c2b7bc4aca7462f72b342c5f82679c3f34ffae4"
+   },
+   "defects.jsonl": {
+    "rows": 9,
+    "sha256": "8ad278206d6c2116301695a77451d17435a30b68de09d87a2cfbb4f804c674ea"
+   },
+   "dfe.jsonl": {
+    "rows": 24,
+    "sha256": "7b1cbf5c3834c523738b59100450382a4d7ef825d170af308457767fe4727f91"
+   },
+   "extended.jsonl": {
+    "rows": 89,
+    "sha256": "11223d1b20b88ad6bbe68c6c38182052a6053333be5876e8eed39986aec5ea66"
+   },
+   "ground_truth.jsonl": {
+    "rows": 89,
+    "sha256": "7cbc054cc51d9be91950d3aa359a92e1529a2c7b9c1831f018a9ffe943acb245"
+   },
+   "other_bin.jsonl": {
+    "rows": 38,
+    "sha256": "d5340440bf3e647a1638eecf1ce0c3fb3c308b200a4f47d18e805ce9b3898fc0"
+   },
+   "packages.jsonl": {
+    "rows": 10,
+    "sha256": "5342d283033cf22a793787f5953c4fa593bf7e4cac96c5753543ed74693b10c5"
+   },
+   "splits/icm-v1/assignments.jsonl": {
+    "rows": 115,
+    "sha256": "3132ad96bca068146fb2dabf9d40d8976591d7df8362c0b0bbe57ab3d5843dc7"
+   }
+  },
+  "samples": {
+   "bundles.jsonl": {
+    "rows": 20,
+    "sha256": "2096385449c8287e307f4d4a10fcaf135a4cea3f4b343ee0d26ff14227494268"
+   },
+   "bundles_default.jsonl": {
+    "rows": 20,
+    "sha256": "555657cfcb10c8147030a46b7744936bf959b210b01ebc0f2395081918ca6eac"
+   },
+   "bundles_ground_truth.jsonl": {
+    "rows": 20,
+    "sha256": "36f78a1d5f049fdef379575ba5e4b42aebffe65d6a590d430efcfc553c567e82"
+   },
+   "claims.jsonl": {
+    "rows": 10,
+    "sha256": "0c4b8d01ae0784005c07072c749cdd23ca379ca5d9e723dd93cafa9870d85039"
+   },
+   "default.jsonl": {
+    "rows": 54,
+    "sha256": "7d439ff54b35d3ddb4cf6afe76d4b333d60e8553f7524b4d9abfd1a7fdbe671c"
+   },
+   "defects.jsonl": {
+    "rows": 6,
+    "sha256": "c204af55ea778ba6ede6bb5d9f9d0bbfb63526128883f7081593240da10a4f75"
+   },
+   "dfe.jsonl": {
+    "rows": 28,
+    "sha256": "6ddb3f94a32a7d28621b626fc860e9380ae5a5224e56243036f13660429a0985"
+   },
+   "extended.jsonl": {
+    "rows": 54,
+    "sha256": "5ef03c7cbfc216d73af834c5112d12c79cec14925c4a4beeb2c9b85b9db51fcf"
+   },
+   "ground_truth.jsonl": {
+    "rows": 54,
+    "sha256": "7bf0532e6412ef40783a9a5a371856020e7565414e2fa0601d0775e225050027"
+   },
+   "packages.jsonl": {
+    "rows": 10,
+    "sha256": "731e111bf7a6c52acc99b48f0b6e3ad81e8eae333c3a3cacba4211dcce887296"
+   }
+  }
+ },
+ "note": "Per-file sha256 of every row of the base commit that is not a correspondence document's. manifest.json files are left out: they carry the corpus revision, a hash of every text.",
+ "overrides": {
+  "all": {
+   "n_claims": 10,
+   "renditions": [
+    "text"
+   ]
+  },
+  "foreign-panning": {
+   "correspondence_mail.n_matters": 20
+  },
+  "other-bin": {
+   "other_mail.n_matters": 40
+  }
+ },
+ "boundary_text": {
+  "icm-s20261207-other-000008-dunning-letter.txt": "77b4ef60c21d7a44f33de716118d4e36b56904073e6fe1f10cb0c21a76922785",
+  "icm-s20261207-other-000009-dunning-letter-16.txt": "b17cad9207e7d32471337654035c694b60869b04bc63a6622762c24810896024",
+  "icm-s20261207-other-000011-dunning-letter.txt": "a27cc7a7b4936094a93aadbb826de27d05f01329ba0db8b9b43bf706ab957d23",
+  "icm-s20261207-other-000031-invoice-email.txt": "68005e2a09d31467c93e9966a29dcf1b1990df72bb1e381b59b0e69d6c9dcef2",
+  "icm-s20261207-other-000035-invoice-email-2.txt": "1a60497e4e0da5269a163b465721c9f35a3328f73dd25e4f9c6f35c418aede80",
+  "icm-s20261207-other-000039-dunning-letter.txt": "e5dd8e597149934b47e3c7cd7c2faf61735a2dd5cf7a18e1c45b58a67185f891"
+ },
+ "boundary_text_note": "sha256 of doc_text of the other-bin config's invoice emails and dunning letters (correspondence rows), recorded from the base commit with the overrides above."
+}

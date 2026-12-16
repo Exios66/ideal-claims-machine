@@ -348,12 +348,35 @@ def test_experiment_sets_import_into_dojo(tmp_path, bundles):
 def test_correspondence_spec_matches_the_profile(profile):
     from icm.classes.registry import CORRESPONDENCE
 
-    assert profile.field_types("correspondence") == dict(CORRESPONDENCE.field_types)
+    scored = {n: t for n, t in CORRESPONDENCE.field_types.items() if n in CORRESPONDENCE.scored}
+    assert profile.field_types("correspondence") == scored
     assert profile.require_class("correspondence").subclasses.tokens == CORRESPONDENCE.known_subclasses
     for field, ours in CORRESPONDENCE.vocabularies.items():
+        if field not in CORRESPONDENCE.scored:
+            continue
         assert profile.label_vocabulary("correspondence", field).tokens == ours, field
     core = _yaml(SCHEMAS / "correspondence" / "core.v3.yaml")
     assert tuple(f["name"] for f in core["fields"]) == CORRESPONDENCE.core_fields
+
+
+def test_correspondence_fields_match_the_client_profile():
+    from icm.classes.registry import CORRESPONDENCE
+
+    fields = _yaml(CLIENT / "profile.yaml")["classes"]["correspondence"]["fields"]
+    assert {n: f["type"] for n, f in fields.items()} == dict(CORRESPONDENCE.field_types)
+    assert len(fields) == 13
+
+
+def test_topics_and_sentiments_are_the_datasets():
+    from icm.classes.registry import CORRESPONDENCE, SENTIMENTS, TOPICS
+
+    snapshot = ROOT / "labels" / "hub-ccd040f6" / "documents.jsonl"
+    if not snapshot.is_file():
+        pytest.skip("label snapshot not available")
+    rows = [json.loads(line) for line in snapshot.read_text(encoding="utf-8").splitlines() if line.strip()]
+    fields = [r["fields"] for r in rows if r["doc_class"] == CORRESPONDENCE.key]
+    assert {f["content_topic"]["value"] for f in fields} == set(TOPICS)
+    assert {f["sentiment_label"]["value"] for f in fields} == set(SENTIMENTS)
 
 
 def test_the_specialists_are_dojos():
@@ -568,6 +591,8 @@ def test_correspondence_scores_perfectly_on_dojos_profile_and_schemas(profile, t
             continue
         subclass = row["expected_subclass"]
         truth = decode_fields(row["gt_fields"], dict(CORRESPONDENCE.field_types))
+        # all 13 fields go in as the truth, the two profile-only ones included
+        assert len(truth) == 13 and truth["content_topic"] and truth["sentiment_label"], row["filename"]
         where = (row["filename"], subclass)
         full = score_extraction(profile, CORRESPONDENCE.key, truth, truth, doc_text=text[row["filename"]],
                                 subclass=subclass)
@@ -612,6 +637,12 @@ def test_correspondence_imports_into_dojo_with_its_split(tmp_path):
     assert {r["doc_class"] for r in rows} == {"insurance_claim", "correspondence"}
     corr = [r for r in rows if r["doc_class"] == "correspondence"]
     assert {r["subclass"] for r in corr} == set(contract_subclasses("correspondence"))
+    truth = {r["document_id"]: r for r in map(json.loads, (data / "ground_truth.jsonl").read_text().splitlines())}
+    for r in corr:
+        want = truth[r["document_id"]]["gt_fields"]
+        for field in ("content_topic", "sentiment_label"):
+            assert r["fields"][field]["presence"] == "populated", (r["document_id"], field)
+            assert r["fields"][field]["value"] == want[field], (r["document_id"], field)
     index = {r["document_id"]: CorpusEntry(document_id=r["document_id"], doc_class=r["doc_class"],
                                            subclass=r["subclass"], split=r["split"]) for r in rows}
     split_dir = layout / summary["split"]["path"]

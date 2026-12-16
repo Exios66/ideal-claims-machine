@@ -26,6 +26,7 @@ from icm.mail.correspondence import (
     HELDOUT_ONLY,
     SCENARIOS,
     TEMPLATES,
+    complete,
     generate_correspondence,
 )
 from pydantic import ValidationError
@@ -181,9 +182,15 @@ def test_every_template_renders_with_every_scenario():
     for subclass, make in TEMPLATES.items():
         for scenario in SCENARIOS:
             t = _thread(random.Random(3), date(2026, 10, 1), heldout=True)
-            _, values = make(t, scenario)
-            values.pop("_variant", None)
-            assert values["communication_type"] == subclass and set(values) == set(CORRESPONDENCE.field_types)
+            if scenario == "kickoff":
+                t.facts["project"] = "Larkspur"  # the kickoff memo, first in the thread, names it
+            layout, values = make(t, scenario)
+            variant = values.pop("_variant", subclass)
+            assert values["communication_type"] == subclass and set(values) - {"_kind"} == set(CORRESPONDENCE.scored)
+            if subclass in SCENARIOS[scenario]:
+                # The topic and the tone are set once the template has written the document.
+                values, _ = complete(t, scenario, subclass, variant, layout, values)
+                assert set(values) == set(CORRESPONDENCE.field_types)
             assert values["intent"] in CORRESPONDENCE.vocabularies["intent"]
 
 

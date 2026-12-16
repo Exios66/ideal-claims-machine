@@ -31,7 +31,7 @@ from ..classes.registry import CORRESPONDENCE, CORRESPONDENCE_SUBCLASSES
 from ..render.layout import Doc, F, bullet
 from ..render.text import label_with_spec, money
 from ..rng import substream
-from . import world
+from . import topics, world
 from .matter import MailDocument, MailMatter
 
 ORG_STEMS = ("Hollowbrook", "Marrowgate", "Stillwater", "Cobblestone", "Ravensmere", "Thornbury", "Westmarch",
@@ -41,7 +41,7 @@ ORG_KINDS = ("Logistics Inc.", "Health Partners", "Manufacturing Co.", "Property
 FIRMS = ("Ashcombe & Rowe LLP", "Pellingham Strand LLP", "Daventry Holt & Marsh", "Quarles Fenwick LLP")
 PRODUCTS = ("ergonomic office chairs", "laptop docking stations", "commercial dishwashers", "LED fixtures",
             "warehouse shelving units", "network printers")
-PROJECTS = ("Larkspur", "Meridian", "Bluefin", "Harbor Light", "Cedar Ridge", "Northstar")
+PROJECTS = topics.PROJECT_NAMES
 POLICIES = ("remote work policy", "travel and expense policy", "building access policy", "records retention policy")
 LAUNCHES = ("a same-day delivery service", "a patient appointment app", "a downtown flagship location",
             "a rewards checking account")
@@ -164,6 +164,13 @@ def _values(subclass: str, sender: str, recipient: str | None, sent: date, subje
             "urgency": urgency, "intent": intent, "subject_matter": subject, "keywords": keywords}
 
 
+def _tone(d: Doc, t: Thread) -> None:
+    """The document's tone sentence, when its tone is not neutral (``icm.mail.topics``)."""
+    sentence = t.facts.get("tone_sentence")
+    if sentence:
+        d.line(sentence)
+
+
 def _actions(d: Doc, actions: list[str]) -> None:
     if actions:
         sec = d.section("Next steps:", kind="list")
@@ -209,6 +216,7 @@ def email(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.blank()
     d.line(f"Hi {to.name.split()[0]},")
     d.line(body)
+    _tone(d, t)
     if cue:
         d.line(cue)
     _actions(d, actions)
@@ -242,9 +250,20 @@ def memo(t: Thread, scenario: str) -> tuple[Doc, dict]:
         body = f"Project {project} starts this month. This memo sets out roles and the first milestones."
         actions = ["Confirm your team's representative", "Block time for the kickoff meeting"]
     else:
-        subject, intent = f"Quarterly review of {t.topic} purchasing", "analysis"
-        body = f"Spending on {t.topic} rose this quarter. An analysis of the causes follows."
-        actions = ["Review the purchasing figures before the next budget meeting"]
+        area = t.facts.get("area", "finance_earnings")
+        if area == "energy_market":
+            subject, intent = "Winter natural gas supply contract", "update"
+            body = ("Our natural gas supply contract renews in November. Wholesale prices have risen, and the "
+                    "renewal options are compared below.")
+            actions = ["Review the renewal options before the supply decision"]
+        elif area == "it_systems":
+            subject, intent = "Move to the new email system", "update"
+            body = "All staff move to the new email system next month. Accounts are migrated over the weekend."
+            actions = ["Confirm your account details before the migration"]
+        else:
+            subject, intent = f"Quarterly review of {t.topic} purchasing", "analysis"
+            body = f"Spending on {t.topic} rose this quarter. An analysis of the causes follows."
+            actions = ["Review the purchasing figures before the next budget meeting"]
     d = Doc("memo", "letter", title="Memorandum")
     d.issuer = t.ours
     d.line("MEMORANDUM", role="title")
@@ -262,6 +281,7 @@ def memo(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.kv("RE", F("subject_matter", subject))
     d.blank()
     d.line(body)
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)
@@ -307,6 +327,7 @@ def letter(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.line(F("subject_matter", subject), role="title")
     d.line(f"Dear {t.b.name},", role="salutation")
     d.line(body)
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)
@@ -330,8 +351,20 @@ def notice(t: Thread, scenario: str) -> tuple[Doc, dict]:
         to = f"All employees of {t.ours}"
     else:
         effective = sent + timedelta(days=t.rng.randint(10, 40))
-        subject = f"Notice of scheduled building maintenance on {effective.isoformat()}"
-        body = f"Water service at {t.ours} will be shut off for maintenance on {effective.isoformat()}."
+        on = effective.isoformat()
+        area = t.facts.get("area", "general_business")
+        if area == "it_systems":
+            subject = f"Notice of scheduled network outage on {on}"
+            body = f"The office network and phone system will be offline for an upgrade on {on}."
+        elif area == "energy_market":
+            subject = "Notice of electricity rate change"
+            body = f"Our electricity supplier will change its rates on {on}. Building energy charges will be updated."
+        elif area == "regulatory":
+            subject = f"Notice of fire safety inspection on {on}"
+            body = f"The city fire marshal will inspect {t.ours} on {on}, as the fire code requires."
+        else:
+            subject = f"Notice of scheduled building maintenance on {on}"
+            body = f"Water service at {t.ours} will be shut off for maintenance on {on}."
         to = f"All tenants of {t.ours}"
     by = effective
     d = Doc("notice", "letter", title="Notice")
@@ -344,6 +377,7 @@ def notice(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.kv("Subject", F("subject_matter", subject))
     d.blank()
     d.line(body)
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)
@@ -372,6 +406,7 @@ def demand(t: Thread, scenario: str) -> tuple[Doc, dict]:
                 f", the amount we prepaid on {t.reference} for {t.topic} that were never delivered as ordered."])
     else:
         d.line(["We demand payment of ", F("demand_amount", amount), f" owed on {t.reference} for {t.topic}."])
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)
@@ -405,6 +440,7 @@ def attorney_demand(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.line([f"This firm represents {_sentence(t.a.org)} Our client demands payment of ", F("demand_amount", amount),
             f" for breach of order {t.reference}."])
     d.line("If payment is not received, our client has authorized us to file suit without further notice.")
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)
@@ -422,7 +458,8 @@ def press_release(t: Thread, scenario: str) -> tuple[Doc, dict]:
     urgency = _urgency(t, "press_release")
     launch = t.facts.setdefault("launch", t.rng.choice(LAUNCHES))
     city = t.rng.choice(("Ashford Falls", "Greywater", "Ironbridge", "Jasper Point"))
-    headline = f"{t.ours} announces {launch}"
+    company = t.facts.get("area") == "announcements"
+    headline = f"{t.ours} announces a new office in {city}" if company else f"{t.ours} announces {launch}"
     contact = world.person(t.rng)
     d = Doc("press_release", "report", title="Press release")
     d.issuer = t.ours
@@ -432,8 +469,10 @@ def press_release(t: Thread, scenario: str) -> tuple[Doc, dict]:
            role="note")
     d.line(F("subject_matter", headline), role="title")
     d.line([f"{city.upper()}, ", F("communication_date", sent.isoformat()),
-            f" -- {t.ours} today announced {launch}, available to customers this quarter."])
-    d.line(f"\"This is a milestone for our customers,\" said {t.a.name}, {t.a.title}.")
+            f" -- {t.ours} today announced it is opening a new office in {city}, its first outside the region."
+            if company else f" -- {t.ours} today announced {launch}, available to customers this quarter."])
+    _tone(d, t)
+    d.line(f"\"This is a milestone for our {'company' if company else 'customers'},\" said {t.a.name}, {t.a.title}.")
     d.blank()
     d.line(f"Media contact: {contact}, press@{world.slug(t.ours)}.example", role="note")
     return d, _values("press_release", t.ours, None, sent, headline, urgency=urgency, intent="press_communication",
@@ -464,6 +503,7 @@ def meeting_request(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.kv("Sent", F("communication_date", sent.isoformat()))
     d.kv("When", f"{when.isoformat()} {t.rng.choice(('09:00', '10:30', '14:00', '15:30'))}")
     d.kv("Where", t.rng.choice(("Conference Room B", "Video call", "Main office, 3rd floor")))
+    _tone(d, t)
     cue = _cue(urgency, when)
     if cue:
         d.line(cue)
@@ -499,8 +539,7 @@ def courtesy(t: Thread, scenario: str) -> tuple[Doc, dict]:
         d.blank()
         d.line(["Dear ", F("recipient", t.b.name), ","], role="salutation")
         d.line(F("subject_matter", subject), role="title")
-        d.line("Thank you for your hospitality during our visit last week. The whole team appreciated it."
-               if kind == "thanks" else "All of us were saddened to hear of your loss. Our thoughts are with you.")
+        d.line(topics.COURTESY[kind]["typed"])
         cue = _cue(urgency, sent + timedelta(days=7))
         if cue:
             d.line(cue)
@@ -508,8 +547,9 @@ def courtesy(t: Thread, scenario: str) -> tuple[Doc, dict]:
         d.line("With best regards,", role="closing")
         d.line(F("sender", t.a.name), role="signature")
         keywords = [t.a.org, subject]
+    # ``_kind`` tells the generator which note it wrote, so it can label the tone its body carries.
     return d, _values("other", t.a.name, t.b.name, sent, subject, urgency=urgency, intent="other", actions=[], cc=[],
-                      amount=None, keywords=keywords)
+                      amount=None, keywords=keywords) | {"_kind": kind}
 
 
 TEMPLATES: dict[str, Callable[[Thread, str], tuple[Doc, dict]]] = {
@@ -518,6 +558,25 @@ TEMPLATES: dict[str, Callable[[Thread, str], tuple[Doc, dict]]] = {
     "other": courtesy,
 }
 assert tuple(TEMPLATES) == CORRESPONDENCE_SUBCLASSES
+
+
+def complete(t: Thread, scenario: str, subclass: str, variant: str, layout: Doc,
+             values: dict) -> tuple[dict, dict]:
+    """The template's values with ``content_topic`` and ``sentiment_label`` added, and the evidence
+    for both: the cue the document prints for its topic, and the tone sentence (``None`` when the
+    tone is neutral). A courtesy note's tone is its body's, by the kind its template wrote."""
+    from ..render.to_text import render_text
+
+    kind = values.pop("_kind", None)
+    text = render_text(layout).text()
+    topic, cue = topics.topic_of(scenario, subclass, variant, t.facts | ({"kind": kind} if kind else {}), text)
+    if kind:
+        tone, sentence = topics.courtesy_tone(kind, variant == "notecard")
+    else:
+        tone, sentence = t.facts.get("tone", "neutral"), t.facts.get("tone_sentence")
+    assert (sentence is None) == (tone == "neutral") and (sentence is None or sentence in text)
+    return (values | {"content_topic": topic, "sentiment_label": tone},
+            topics.evidence(cue, sentence))
 
 
 def matter_id(seed: int, index: int) -> str:
@@ -540,23 +599,34 @@ def generate_correspondence(cfg) -> Iterator[MailMatter]:
         t = _thread(substream(cfg.seed, "correspondence-thread", index), start, heldout)
         mid = matter_id(cfg.seed, index)
         docs = []
+        if scenario in topics.SUBJECT_AREAS:
+            # A single memo or notice draws what it is about, from a stream of its own.
+            t.facts["area"] = substream(cfg.seed, "correspondence-topic", index).choice(topics.SUBJECT_AREAS[scenario])
         for position, subclass in enumerate(SCENARIOS[scenario]):
             # Whether it is handwritten comes from a stream of its own, so the typed thread is
             # the same document for document when handwriting is off.
             hand_rng = substream(cfg.seed, "correspondence-hand", index, position)
             plan = None
-            if subclass in handwritten.TEMPLATES and hand_rng.random() < cc.handwritten_rate:
+            # Its tone comes from a stream of its own too, and is on the thread while the template runs.
+            # Whether it is handwritten is known first (its stream is its own), so the tone can follow the layout.
+            by_hand = subclass in handwritten.TEMPLATES and hand_rng.random() < cc.handwritten_rate
+            t.facts |= topics.draw_tone(scenario, subclass, substream(cfg.seed, "correspondence-tone", index, position),
+                                        hand=by_hand)
+            if by_hand:
                 layout, values, plan = handwritten.write(t, scenario, subclass, None, hand_rng)
             else:
                 layout, values = TEMPLATES[subclass](t, scenario)
             variant = values.pop("_variant", subclass)
+            values, evidence = complete(t, scenario, subclass, variant, layout, values)
+            t.facts.pop("tone", None)
+            t.facts.pop("tone_sentence", None)
             if plan is not None:
                 plan = handwritten.stamped(plan, date.fromisoformat(values["communication_date"]), hand_rng)
             label = label_with_spec(layout, CORRESPONDENCE, mid, subclass, values)
             expect = {"scenario": scenario, "variant": variant, "handwritten": plan is not None}
             if plan is not None:
                 expect |= {"hand": plan["hand"]["font"], "paper": plan["paper"]}
-            docs.append(MailDocument(layout, label, CORRESPONDENCE.key, subclass, expect, plan))
+            docs.append(MailDocument(layout, label, CORRESPONDENCE.key, subclass, expect, plan, evidence))
         seed = _panning_seed(cfg, index, scenario, heldout, mid, docs)
         if seed is not None:
             at, doc = seed

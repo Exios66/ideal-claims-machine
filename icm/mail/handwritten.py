@@ -24,7 +24,8 @@ from datetime import timedelta
 from ..noise import fill
 from ..render.layout import Doc, F
 from ..render.text import money
-from .correspondence import POLICIES, PROJECTS, Thread, _actions, _cue, _urgency, _values
+from . import topics
+from .correspondence import POLICIES, PROJECTS, Thread, _actions, _cue, _tone, _urgency, _values
 
 #: The paper each subclass is written on.
 PAPER = {"letter": "lined", "demand": "lined", "other": "notecard", "memo": "memo_pad"}
@@ -55,6 +56,7 @@ def letter(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.line(["Dear ", F("recipient", t.b.name), ","], role="salutation")
     d.line(F("subject_matter", subject))
     d.line(body)
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)
@@ -81,6 +83,7 @@ def demand(t: Thread, scenario: str) -> tuple[Doc, dict]:
                 f" for {t.topic} on {t.reference} and never got them. I want my money back."])
     else:
         d.line(["You still owe me ", F("demand_amount", amount), f" for {t.topic} on {t.reference}."])
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)
@@ -99,15 +102,15 @@ def notecard(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.issuer = t.a.org
     d.line(F("subject_matter", subject))
     d.line(["Dear ", F("recipient", t.b.name), ","], role="salutation")
-    d.line("It was so good of you to host us. We all had a wonderful time." if thanks
-           else "We are so sorry for your loss. You are in our thoughts.")
+    d.line(topics.COURTESY["thanks" if thanks else "condolence"]["hand"])
     cue = _cue(urgency, sent + timedelta(days=7))
     if cue:
         d.line(cue)
     d.line(F("communication_date", sent.isoformat()), role="dateline")
     _signed(d, "Warmly,", t.a.name)
     return d, _values("other", t.a.name, t.b.name, sent, subject, urgency=urgency, intent="other", actions=[],
-                      cc=[], amount=None, keywords=[t.a.org, subject.rstrip("!")])
+                      cc=[], amount=None, keywords=[t.a.org, subject.rstrip("!")]) | {
+        "_kind": "thanks" if thanks else "condolence"}
 
 
 def memo_reply(t: Thread, scenario: str) -> tuple[Doc, dict]:
@@ -133,6 +136,7 @@ def memo_reply(t: Thread, scenario: str) -> tuple[Doc, dict]:
     d.line(F("communication_date", sent.isoformat()), role="dateline")
     d.line(F("subject_matter", subject))
     d.line("Read your memo. Agree with most of it, a few concerns.")
+    _tone(d, t)
     cue = _cue(urgency, by)
     if cue:
         d.line(cue)

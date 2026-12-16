@@ -46,6 +46,12 @@ class ClassSpec:
     source: str = ""
     #: The subclasses this generator writes (coverage floors bind these); empty means all of them.
     emitted: tuple[str, ...] = ()
+    #: The fields dojo's ``scoring.yaml`` scores; the rest are profile-only labels. Defaults to all.
+    scored: frozenset[str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.scored is None:
+            object.__setattr__(self, "scored", frozenset(self.field_types))
 
     @property
     def list_fields(self) -> frozenset[str]:
@@ -80,6 +86,14 @@ INSURANCE_CLAIM = ClassSpec(
 #: ``scoring.yaml`` class ``correspondence`` and ``extraction-schema/correspondence/core.v3.yaml``.
 CORRESPONDENCE_SUBCLASSES = ("email", "memo", "letter", "notice", "demand", "attorney_demand", "press_release",
                              "meeting_request", "other")
+#: ``profile.yaml`` class ``correspondence``: the two label fields dojo does not score yet. The value
+#: sets are those of dojo's label snapshot ``labels/hub-ccd040f6/documents.jsonl``.
+TOPICS = ("general_business", "energy_market", "hr_personnel", "marketing_clients", "scheduling",
+          "legal_contracts", "regulatory", "it_systems", "finance_earnings", "travel_logistics", "announcements")
+SENTIMENTS = ("neutral", "positive", "negative")
+_CORRESPONDENCE_SCORED = ("sender", "recipient", "additional_recipients", "communication_type",
+                          "communication_date", "demand_amount", "action_items", "urgency", "intent",
+                          "subject_matter", "keywords")
 CORRESPONDENCE = ClassSpec(
     key="correspondence",
     specialist="correspondence_specialist",
@@ -95,7 +109,10 @@ CORRESPONDENCE = ClassSpec(
         "intent": "label",
         "subject_matter": "free_text",
         "keywords": "entity_list:name",
+        "content_topic": "label",
+        "sentiment_label": "label",
     }),
+    scored=frozenset(_CORRESPONDENCE_SCORED),
     core_fields=("sender", "recipient", "communication_date"),
     known_subclasses=CORRESPONDENCE_SUBCLASSES,
     vocabularies=MappingProxyType({
@@ -103,6 +120,8 @@ CORRESPONDENCE = ClassSpec(
         "urgency": ("routine", "time-sensitive", "urgent", "critical"),
         "intent": ("payment_demand", "notice", "analysis", "request", "update", "meeting_invite",
                    "press_communication", "other"),
+        "content_topic": TOPICS,
+        "sentiment_label": SENTIMENTS,
     }),
     source="config/clients/mailroom-dataset/extraction-schema/correspondence/core.v3.yaml",
     # All nine: typed correspondence (``icm.mail.correspondence``) writes every subclass.
