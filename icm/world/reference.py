@@ -90,12 +90,18 @@ OPTIONAL_DOCUMENTS: dict[str, tuple[tuple[str, float, frozenset[str] | None], ..
     "workers_comp": (("physician_report", 0.5, None),),
     "life": (("declarations_page", 0.3, None),),
     "travel": (("declarations_page", 0.3, None),),
+    "health_professional": (("physician_report", 0.3, None),),
+    "health_institutional": (("physician_report", 0.3, None),),
 }
 
 #: Line items a medical provider bills for; an itemised medical bill lists these.
 MEDICAL_ITEMS = frozenset({
     "Emergency room treatment", "Follow-up medical care", "Medical treatment", "Physical therapy",
     "Prescription medication", "Surgical repair", "Diagnostic imaging",
+    # Commercial health lines (health_professional, health_institutional).
+    "Office visit", "Laboratory panel", "Specialist consultation", "Minor procedure", "Room and board",
+    "Pharmacy", "Laboratory", "Operating room services", "Outpatient surgery facility fee", "Anesthesia",
+    "Recovery room",
 })
 
 # Line-specific reference data (Layer B), all invented.
@@ -149,6 +155,9 @@ class Line:
     insured_kind: str = "person"
     #: The scored ``claim_type`` of a claim on this line (dojo's closed vocabulary).
     claim_type: str = ""
+    #: The CMS source table of a Medicare line (``carrier``, ``inpatient``, ``outpatient``, ``pde``);
+    #: empty on every other line. A Medicare claim is one CMS record, not a claim file.
+    cms_table: str = ""
 
     def peril(self, key: str) -> Peril:
         return next(p for p in (*self.covered, *self.excluded) if p.key == key)
@@ -339,7 +348,89 @@ TRAVEL = Line(
     claim_type="other",
 )
 
-LINES: dict[str, Line] = {line.key: line for line in (AUTO, PROPERTY, LIABILITY, WORKERS_COMP, LIFE, TRAVEL)}
+HEALTH_PROFESSIONAL = Line(
+    key="health_professional", code="HP", title="Group Health - Professional Services", coverage_code="GHP",
+    coverage_name="Group Health Plan - Professional Services",
+    limits=(25000, 50000, 100000), deductibles=(250, 500, 1000), notice_limit_days=365,
+    base_documents=("claim_form", "medical_bill"), third_party=False,
+    covered=(
+        Peril("office_visit", "Office visit", (
+            "The insured saw a primary care physician for persistent headaches. Blood work and a scan were ordered at the visit.",
+            "The insured was seen at a family practice for a recurring cough and had a laboratory panel drawn.",
+        ), (("Office visit", 150, 400), ("Laboratory panel", 80, 600), ("Diagnostic imaging", 300, 2500))),
+        Peril("specialist_procedure", "Specialist procedure", (
+            "The insured was referred to a dermatology specialist, who removed a growth in the office and sent it for testing.",
+            "The insured consulted an orthopedic specialist about a sore knee and had a minor injection procedure.",
+        ), (("Specialist consultation", 250, 700), ("Minor procedure", 400, 3000), ("Laboratory panel", 80, 600))),
+    ),
+    excluded=(
+        Peril("cosmetic_procedure", "Cosmetic procedure", (
+            "The insured had a cosmetic skin procedure at a specialist's office for appearance only.",
+            "The insured paid a specialist for an elective cosmetic injection treatment.",
+        ), (("Specialist consultation", 250, 700), ("Minor procedure", 400, 3000))),
+        Peril("experimental_treatment", "Experimental treatment", (
+            "The insured received an experimental treatment from a specialist that is not an accepted medical practice.",
+            "The insured was treated at a clinic with an unproven therapy offered under a research study.",
+        ), (("Specialist consultation", 250, 700), ("Minor procedure", 400, 3000), ("Laboratory panel", 80, 600))),
+    ),
+    non_covered_items=("Missed appointment fee", "Treatment unrelated to the claimed visit"),
+    claim_type="health",
+)
+
+HEALTH_INSTITUTIONAL = Line(
+    key="health_institutional", code="HI", title="Group Health - Hospital Services", coverage_code="GHI",
+    coverage_name="Group Health Plan - Hospital Services",
+    limits=(250000, 500000, 1000000), deductibles=(1000, 2500, 5000), notice_limit_days=365,
+    base_documents=("claim_form", "medical_bill"), third_party=False,
+    covered=(
+        Peril("inpatient_admission", "Inpatient admission", (
+            "The insured was admitted to hospital through the emergency department with severe abdominal pain and stayed four nights.",
+            "The insured was admitted for pneumonia and treated on the medical ward for five nights.",
+        ), (("Room and board", 3000, 18000), ("Pharmacy", 300, 4000), ("Laboratory", 200, 3000), ("Operating room services", 4000, 25000))),
+        Peril("outpatient_surgery", "Outpatient surgery", (
+            "The insured had a scheduled knee arthroscopy at a hospital surgery center and went home the same day.",
+            "The insured had a gallbladder removed by keyhole surgery at a hospital and was discharged after recovery.",
+        ), (("Outpatient surgery facility fee", 2500, 15000), ("Anesthesia", 600, 3000), ("Recovery room", 400, 2500))),
+    ),
+    excluded=(
+        Peril("cosmetic_surgery", "Cosmetic surgery", (
+            "The insured had an elective cosmetic surgery at a hospital surgery center for appearance only.",
+            "The insured was admitted for a planned cosmetic procedure that was not medically necessary.",
+        ), (("Outpatient surgery facility fee", 2500, 15000), ("Anesthesia", 600, 3000))),
+        Peril("experimental_treatment", "Experimental treatment", (
+            "The insured was admitted for an experimental therapy that is not an accepted medical practice.",
+            "The insured had a hospital procedure that is still an investigational treatment.",
+        ), (("Room and board", 3000, 18000), ("Pharmacy", 300, 4000), ("Operating room services", 4000, 25000))),
+    ),
+    non_covered_items=("Private room upgrade", "Personal comfort items"),
+    claim_type="health",
+)
+
+
+def _medicare(table: str, title: str, description: str, item: str) -> Line:
+    """A Medicare line: each claim is one CMS record, so it has no base documents and no excluded perils."""
+    return Line(
+        key=f"medicare_{table}", code="MC", title=title, coverage_code="MED", coverage_name=title,
+        limits=(1000000,), deductibles=(0,), notice_limit_days=365, base_documents=(), third_party=False,
+        covered=(Peril(table, title, (description,), ((item, 10, 5000),)),), excluded=(),
+        claim_type="health", cms_table=table,
+    )
+
+
+MEDICARE_CARRIER = _medicare("carrier", "Medicare Part B - Physician/Supplier",
+                             "Physician and supplier services paid under Medicare Part B.", "Physician and supplier services")
+MEDICARE_INPATIENT = _medicare("inpatient", "Medicare Part A - Inpatient",
+                               "An inpatient hospital stay paid under Medicare Part A.", "Inpatient hospital stay")
+MEDICARE_OUTPATIENT = _medicare("outpatient", "Medicare Part B - Outpatient",
+                                "Outpatient facility services paid under Medicare Part B.", "Outpatient facility services")
+MEDICARE_PDE = _medicare("pde", "Medicare Part D - Prescription Drug",
+                         "A prescription drug fill paid under Medicare Part D.", "Prescription drug fill")
+
+LINES: dict[str, Line] = {line.key: line for line in (
+    AUTO, PROPERTY, LIABILITY, WORKERS_COMP, LIFE, TRAVEL, HEALTH_PROFESSIONAL, HEALTH_INSTITUTIONAL,
+    MEDICARE_CARRIER, MEDICARE_INPATIENT, MEDICARE_OUTPATIENT, MEDICARE_PDE)}
+#: Lines whose claims are claim files (a form, attachments, a determination); the Medicare lines are not.
+CLAIM_FILE_LINES: tuple[str, ...] = tuple(k for k, line in LINES.items() if not line.cms_table)
 
 #: Reason codes, the determination each leads to, and the sentence a letter prints.
 REASONS: dict[str, tuple[str, str]] = {

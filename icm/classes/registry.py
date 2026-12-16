@@ -79,7 +79,7 @@ INSURANCE_CLAIM = ClassSpec(
         "intent": contract.INTENTS,
     }),
     source=contract.CONTRACT_PINS["extraction_schema"],
-    # Not the CMS source tables (dojo's variant markers) nor health's subclasses before its forms land.
+    # Every line's subclass: the CMS source tables (dojo's variant markers) and both health forms included.
     emitted=tuple(dict.fromkeys(contract.SUBCLASS_BY_LINE.values())),
 )
 

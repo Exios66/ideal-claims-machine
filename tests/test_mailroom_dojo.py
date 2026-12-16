@@ -28,6 +28,7 @@ from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.generate import generate
 from icm.schema import contract
+from icm.world import reference as ref
 
 DEFAULT = "/home/user/exios66/mailroom-dojo"
 ROOT = Path(os.environ.get("ICM_MAILROOM_DOJO_SRC", DEFAULT))
@@ -79,7 +80,7 @@ def test_subclass_tokens_match_the_profile(claim_class):
 def test_cms_source_tables_are_the_variant_markers(claim_class):
     (variant,) = [v for v in claim_class.variants if v.name == "cms_desynpuf"]
     assert tuple(variant.marker.values) == contract.CMS_SOURCE_TABLES
-    assert not set(contract.SUBCLASS_BY_LINE.values()) & set(contract.CMS_SOURCE_TABLES)
+    assert {contract.subclass_for(k) for k in ref.LINES if ref.LINES[k].cms_table} == set(contract.CMS_SOURCE_TABLES)
 
 
 def test_core_fields_are_core_v4():
@@ -94,7 +95,8 @@ def test_core_fields_are_core_v4():
 
 
 #: Every line the generator builds, so the checks cover every claim form and attachment.
-ALL_LINES = {line: 1.0 for line in contract.SUBCLASS_BY_LINE}
+# Pinned to the six lines built before stack 21; Tasks 2 and 5 widen it.
+ALL_LINES = {line: 1.0 for line in ("auto", "property", "liability", "workers_comp", "life", "travel")}
 
 
 def _documents(n_claims: int = 150, seed: int = 5):
@@ -117,7 +119,7 @@ def test_ground_truth_scores_perfectly_under_dojo(profile):
         scored |= set(result.field_scores)
         subclasses.add(subclass)
     assert set(contract.CORE_FIELDS) | {"coverage_determination", "denial_reasons", "adjuster"} <= scored
-    assert set(contract.SUBCLASS_BY_LINE.values()) <= subclasses
+    assert {contract.subclass_for(k) for k in ALL_LINES} <= subclasses
 
 
 def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):

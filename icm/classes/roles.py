@@ -44,7 +44,7 @@ DOJO_ROLES: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
 #: the expert's overlay, so it exists only while the expert is on).
 ADDITIONS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
     "insurance_claim": MappingProxyType({
-        "claim_level": ("claim_note",),
+        "claim_level": ("claim_note", "claim_record"),
         "attachment": tuple(sorted(set(attachment.ATTACHMENT_KINDS)
                                    - set(DOJO_ROLES["insurance_claim"]["attachment"]))),
     }),

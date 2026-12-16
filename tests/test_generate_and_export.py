@@ -13,6 +13,7 @@ from icm.export.mailroom import decode_gt_fields, write_dataset
 from icm.generate import generate_claim
 from icm.schema import contract
 from icm.schema.extraction import ClaimExtraction
+from icm.world import reference as ref
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -160,7 +161,8 @@ def _edit_first_truth_row(root: Path, edit, where=lambda row: True) -> None:
 def test_claim_level_documents_carry_the_core_v4_fields(cfg, tmp_path):
     write_dataset(cfg, tmp_path)
     rows = [json.loads(line) for line in (tmp_path / "ground_truth.jsonl").read_text().splitlines()]
-    assert set(contract.CLAIM_LEVEL_ROLES) <= {r["group_role"] for r in rows}
+    # claim_record is the Medicare line's role; its generation lands in a later task.
+    assert set(contract.CLAIM_LEVEL_ROLES) - {"claim_record"} <= {r["group_role"] for r in rows}
     for row in rows:
         if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
             presence = json.loads(row["gt_fields"]["gt_presence"])
@@ -177,7 +179,7 @@ def test_claim_level_documents_carry_the_core_v4_fields(cfg, tmp_path):
 
 
 def test_subclasses_never_use_a_cms_source_table(cfg, tmp_path):
-    assert not set(contract.SUBCLASS_BY_LINE.values()) & set(contract.CMS_SOURCE_TABLES)
+    assert not {contract.subclass_for(k) for k in ref.CLAIM_FILE_LINES} & set(contract.CMS_SOURCE_TABLES)
     write_dataset(cfg, tmp_path)
     _edit_first_truth_row(tmp_path, lambda row: row.update(expected_subclass="carrier"))
     assert any("is a CMS source table" in f for f in audit(tmp_path))

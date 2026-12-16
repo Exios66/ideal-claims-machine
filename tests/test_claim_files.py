@@ -148,7 +148,8 @@ def test_require_coverage_names_known_axes_and_values(required):
 
 
 def test_new_lines_use_dojo_vocabularies():
-    for line in ref.LINES.values():
+    for key in ref.CLAIM_FILE_LINES:
+        line = ref.LINES[key]
         assert line.claim_type in contract.CLAIM_TYPES
         assert contract.subclass_for(line.key) not in contract.CMS_SOURCE_TABLES
         assert set(line.base_documents) <= set(ref.ATTACHMENT_LABELS)

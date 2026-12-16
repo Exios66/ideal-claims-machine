@@ -224,5 +224,3 @@ def test_coverage_fails_a_missed_floor_or_ceiling(dataset):
     report = coverage(dataset, floor=10_000, max_dominant=0.0)
     assert any("< floor 10000" in f for f in report["failures"])
     assert any("insurance_claim.claim_type" in f for f in report["failures"])
-    # The CMS source tables are dojo's variant markers, not subclasses this generator writes.
-    assert not any("/carrier " in f for f in report["failures"])

@@ -2,11 +2,10 @@ from datetime import date
 
 import pytest
 from icm.config import GenConfig
-from icm.world.reference import LINES
 
 AS_OF = date(2026, 12, 1)
-#: Every line the generator builds.
-LOBS = tuple(LINES)
+#: The six claim-file lines built before stack 21. The newer lines opt in by name.
+LOBS = ("auto", "property", "liability", "workers_comp", "life", "travel")
 
 
 @pytest.fixture
