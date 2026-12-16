@@ -157,6 +157,8 @@ def mail_rows(cfg: GenConfig, matter: MailMatter, noise: list[dict[str, Any]] | 
             "expectations": dict(doc.expect),
             "fields": {n: l.model_dump(mode="json") for n, l in label.fields.items()},
         }
+        if doc.evidence:
+            extended["label_evidence"] = doc.evidence
         if set_name is not None:
             extended["set"] = set_name
         if record is not None and cfg.image_grade != "Q1":

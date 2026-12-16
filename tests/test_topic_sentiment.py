@@ -2,7 +2,20 @@
 
 from __future__ import annotations
 
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+from icm import splits
 from icm.classes.registry import CORRESPONDENCE, INSURANCE_CLAIM, OTHER, SENTIMENTS, TOPICS
+from icm.config import CorrespondenceMailConfig, GenConfig, OtherMailConfig, load_config
+from icm.export.mail import decode_fields
+from icm.export.mailroom import write_dataset
+from icm.mail.correspondence import generate_correspondence
+from icm.mail.topics import SUBJECT_AREAS, TONE_LINES, tones_for
+
+from .conftest import LOBS
 
 
 def test_correspondence_labels_topic_and_sentiment_but_scores_eleven():
@@ -15,3 +28,192 @@ def test_correspondence_labels_topic_and_sentiment_but_scores_eleven():
 def test_other_classes_score_every_field():
     assert INSURANCE_CLAIM.scored == set(INSURANCE_CLAIM.field_types)
     assert OTHER.scored == set(OTHER.field_types)
+
+
+# --- every correspondence document is labelled by construction, with printed evidence ------------
+
+
+
+CFG = GenConfig(n_claims=6, seed=83, lob_weights={lob: 1.0 for lob in LOBS},
+                splits=splits.SplitConfig(split_id="icm-test"),
+                correspondence_mail=CorrespondenceMailConfig(n_matters=120, handwritten_rate=0.3),
+                other_mail=OtherMailConfig(n_matters=40, hard_positive_rate=0.6, pair_rate=0.6))
+ALL_TONE_LINES = {line for lines in TONE_LINES.values() for line in lines}
+
+
+def _read(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+@pytest.fixture(scope="module")
+def rows(tmp_path_factory):
+    out = tmp_path_factory.mktemp("topic-sentiment")
+    write_dataset(CFG, out)
+    text = {r["filename"]: r["doc_text"] for r in _read(out / "default.jsonl")}
+    ext = {r["filename"]: r for r in _read(out / "extended.jsonl")}
+    return [(gt, ext[gt["filename"]], text[gt["filename"]]) for gt in _read(out / "ground_truth.jsonl")
+            if gt["expected"] == "correspondence"]
+
+
+def _values(gt):
+    return decode_fields(gt["gt_fields"], dict(CORRESPONDENCE.field_types))
+
+
+def test_every_correspondence_document_is_labelled_with_printed_evidence(rows):
+    assert len(rows) > 150
+    for gt, ext, text in rows:
+        v = _values(gt)
+        assert v["content_topic"] in TOPICS and v["sentiment_label"] in SENTIMENTS
+        ev = ext["label_evidence"]
+        assert ev["content_topic"]["cue"] in text
+        sentence = ev["sentiment_label"]["sentence"]
+        assert (sentence is None) == (v["sentiment_label"] == "neutral")
+        if sentence:
+            assert sentence in text
+        presence = json.loads(gt["gt_fields"]["gt_presence"])
+        assert presence["content_topic"] == presence["sentiment_label"] == "populated"
+
+
+def test_tone_lines_follow_the_tone(rows):
+    seen = Counter()
+    for gt, ext, text in rows:
+        if gt["expected_subclass"] == "other":
+            continue
+        tone = _values(gt)["sentiment_label"]
+        printed = {line for line in ALL_TONE_LINES if line in text}
+        if tone == "neutral":
+            assert not printed
+        else:
+            assert len(printed) == 1 and printed <= set(TONE_LINES[tone]), (tone, printed)
+            assert ext["label_evidence"]["sentiment_label"]["sentence"] in printed
+        seen[tone] += 1
+    assert set(seen) == set(SENTIMENTS)
+
+
+def test_courtesy_notes_carry_their_tone_in_their_body(rows):
+    kinds = Counter()
+    for gt, ext, text in rows:
+        if gt["expected_subclass"] != "other":
+            continue
+        assert not any(line in text for line in ALL_TONE_LINES)
+        v = _values(gt)
+        cue = ext["label_evidence"]["content_topic"]["cue"]
+        kinds[v["sentiment_label"], v["content_topic"], cue in ("hospitality", "host us")] += 1
+        assert (v["sentiment_label"], v["content_topic"]) in {
+            ("positive", "general_business"), ("negative", "hr_personnel"), ("neutral", "scheduling")}
+    assert {k[0] for k in kinds} == set(SENTIMENTS)
+
+
+def test_demands_and_disputes_are_negative(rows):
+    checked = 0
+    for gt, ext, text in rows:
+        if gt["expected_subclass"] in ("demand", "attorney_demand") and "boundary_pair" not in json.dumps(ext["expectations"]):
+            assert _values(gt)["sentiment_label"] == "negative"
+            checked += 1
+        if ext["expectations"].get("scenario") == "vendor_dispute":
+            assert _values(gt)["sentiment_label"] == "negative"
+    assert checked > 10
+
+
+def test_boundary_mail_is_fixed_and_adds_no_text(rows):
+    seen = Counter()
+    for gt, ext, text in rows:
+        group = ext["expectations"].get("calibration_group")
+        if group not in ("must_not_be_other", "boundary_pair"):
+            continue
+        v = _values(gt)
+        assert (v["content_topic"], v["sentiment_label"]) == ("finance_earnings", "neutral")
+        ev = ext["label_evidence"]
+        assert ev["sentiment_label"]["sentence"] is None
+        assert ev["content_topic"]["cue"] == ("invoice" if group == "must_not_be_other" else "balance of")
+        assert not any(line in text for line in ALL_TONE_LINES)
+        seen[group] += 1
+    assert set(seen) == {"must_not_be_other", "boundary_pair"}
+
+
+def test_every_topic_and_sentiment_is_reached():
+    cfg = load_config("configs/correspondence.yaml")
+    assert cfg.correspondence_mail.n_matters == 240
+    topics, sentiments = set(), set()
+    for m in generate_correspondence(cfg):
+        for d in m.documents:
+            if d.doc_class != "correspondence":
+                continue
+            topics.add(d.label.fields["content_topic"].value)
+            sentiments.add(d.label.fields["sentiment_label"].value)
+    assert topics == set(TOPICS) and sentiments == set(SENTIMENTS)
+
+
+def test_single_memos_and_notices_draw_their_subject_areas():
+    cfg = CFG.model_copy(update={"correspondence_mail": CorrespondenceMailConfig(
+        n_matters=200, scenario_weights={"single_memo": 1, "single_notice": 1}, handwritten_rate=0.0)})
+    areas = {"memo": set(), "notice": set()}
+    for m in generate_correspondence(cfg):
+        d = m.documents[0]
+        areas[d.subclass].add(d.label.fields["content_topic"].value)
+    assert areas["memo"] == set(SUBJECT_AREAS["single_memo"])
+    assert areas["notice"] == set(SUBJECT_AREAS["single_notice"])
+
+
+def test_allowed_tones():
+    assert tones_for("vendor_dispute", "letter") == ("negative",)
+    assert tones_for("single_demand", "demand") == tones_for("kickoff", "attorney_demand") == ("negative",)
+    assert tones_for("launch", "press_release") == tones_for("launch", "email") == ("positive", "neutral")
+    assert tones_for("policy_change", "memo") == ("neutral", "positive", "negative")
+    assert tones_for("courtesy", "other") is None
+
+
+def test_forwarded_email_cue_is_in_its_own_part(rows):
+    forwarded = [(ext, text) for gt, ext, text in rows if ext["expectations"].get("variant") == "forwarded_email"]
+    assert forwarded
+    for ext, text in forwarded:
+        at = text.index("Forwarded message")
+        assert text.index(ext["label_evidence"]["content_topic"]["cue"]) < at
+        sentence = ext["label_evidence"]["sentiment_label"]["sentence"]
+        assert sentence is None or text.index(sentence) < at
+    assert any(ext["label_evidence"]["sentiment_label"]["sentence"] for ext, _ in forwarded)
+
+
+UNCHANGED = json.loads((Path(__file__).parent / "data" / "stack20-unchanged.json").read_text())
+
+
+def _digest(out: Path) -> dict:
+    """Per-file sha256 of every row that is not a correspondence document's, in file order (the
+    recorder on the base commit used this function; manifests carry the corpus revision, a hash of
+    every text, so they are left out)."""
+    import hashlib
+
+    corr = {row["filename"] for row in _read(out / "ground_truth.jsonl") if row["expected"] == "correspondence"}
+    result = {}
+    for path in sorted(out.rglob("*")):
+        if not path.is_file() or path.suffix not in {".jsonl", ".json"}:
+            continue
+        rel = path.relative_to(out).as_posix()
+        h, n = hashlib.sha256(), 0
+        if path.name == "manifest.json":
+            continue
+        if path.suffix == ".json":
+            h.update(path.read_bytes())
+            n = 1
+        else:
+            for line in path.read_text().splitlines():
+                if json.loads(line).get("filename") in corr:
+                    continue
+                h.update(line.encode() + b"\n")
+                n += 1
+        result[rel] = {"rows": n, "sha256": h.hexdigest()}
+    return result
+
+
+@pytest.mark.parametrize("name", ["samples", "other-bin", "foreign-panning"])
+def test_other_streams_are_untouched(tmp_path, name):
+    import yaml
+
+    raw = yaml.safe_load(Path(f"configs/{name}.yaml").read_text())
+    for key, value in UNCHANGED["overrides"]["all"].items():
+        raw[key] = value
+    for dotted, value in UNCHANGED["overrides"].get(name, {}).items():
+        section, key = dotted.split(".")
+        raw[section][key] = value
+    write_dataset(GenConfig(**raw), tmp_path)
+    assert _digest(tmp_path) == UNCHANGED["configs"][name]

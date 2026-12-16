@@ -23,6 +23,9 @@ class MailDocument:
     expect: dict[str, Any] = field(default_factory=dict)
     #: How the page was written and received when it is handwritten (``icm.noise.fill``), or None.
     fill: dict[str, Any] | None = None
+    #: The evidence for the document-level labels (``content_topic``, ``sentiment_label``) of a
+    #: correspondence document: ``{"content_topic": {"cue": str}, "sentiment_label": {"sentence": str | None}}``.
+    evidence: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

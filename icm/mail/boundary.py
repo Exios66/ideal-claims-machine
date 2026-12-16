@@ -36,6 +36,18 @@ NOTE_BASE = 800_000
 HARD_POSITIVES = ("claim_note", "invoice_email")
 
 
+#: Both boundary documents ask for payment of an invoice: about finance, with no tone line.
+FIXED_LABELS = {"content_topic": "finance_earnings", "sentiment_label": "neutral"}
+
+
+def _evidence(cue: str, d: Doc) -> dict:
+    """The topic's printed cue, and no tone sentence (neutral)."""
+    from ..render.to_text import render_text
+
+    assert cue in render_text(d).text()
+    return {"content_topic": {"cue": cue}, "sentiment_label": {"sentence": None}}
+
+
 def _reclaim(doc_class: str, group: str, risk: str) -> dict:
     return {"calibration_group": group, "other_risk": risk, "triage_action": "reclaim", "reclaim_class": doc_class}
 
@@ -101,10 +113,11 @@ def invoice_email(cfg, index: int, matter_id: str, rng: random.Random) -> MailDo
               "communication_date": sent.isoformat(), "demand_amount": None, "action_items": [ask],
               "urgency": "routine", "intent": "request",
               "subject_matter": f"Email from {vendor.name} asking {to} to approve invoice {number}.",
-              "keywords": [vendor.name, "Invoice approval"]}
+              "keywords": [vendor.name, "Invoice approval"], **FIXED_LABELS}
     label = label_with_spec(d, CORRESPONDENCE, matter_id, "email", values)
     return MailDocument(d, label, CORRESPONDENCE.key, "email",
-                        _reclaim(CORRESPONDENCE.key, "must_not_be_other", "high"))
+                        _reclaim(CORRESPONDENCE.key, "must_not_be_other", "high"),
+                        evidence=_evidence("invoice", d))
 
 
 def dunning_letter(cfg, matter_id: str, rng: random.Random, invoice_values: dict, received: date) -> MailDocument:
@@ -139,8 +152,9 @@ def dunning_letter(cfg, matter_id: str, rng: random.Random, invoice_values: dict
               "communication_date": sent.isoformat(), "demand_amount": amount, "action_items": [ask],
               "urgency": urgency, "intent": "payment_demand",
               "subject_matter": f"Demand from {vendor} for payment of invoice {number}.",
-              "keywords": [vendor, "Payment demand"]}
+              "keywords": [vendor, "Payment demand"], **FIXED_LABELS}
     label = label_with_spec(d, CORRESPONDENCE, matter_id, "dunning_letter", values)
     return MailDocument(d, label, CORRESPONDENCE.key, "demand",
                         {"calibration_group": "boundary_pair", "other_risk": "medium", "triage_action": "reclaim",
-                         "reclaim_class": CORRESPONDENCE.key})
+                         "reclaim_class": CORRESPONDENCE.key},
+                        evidence=_evidence("balance of", d))
