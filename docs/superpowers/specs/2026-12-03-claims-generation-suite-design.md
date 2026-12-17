@@ -1,6 +1,6 @@
 # Ideal Claims Machine — design and build plan
 
-**Status:** draft for review, revision 7 · 2026-12-06 · phases 0–3 built (health and the frozen-sandbox
+**Status:** draft for review, revision 7 · 2026-12-06 · phases 0–3 built (the frozen-sandbox
 baseline run excepted, see section 13); phase 4 built (text grades T1–T4, scan grades Q2–Q5, content and fill noise; checkbox marks and calibration open)
 (stack 4: `docs/superpowers/plans/2026-12-06-stack-04-claim-files.md`)
 **Studied:** `Susmita-Dev-04/insurance-claims-synthetic-data-generator` (generator reference),
@@ -241,7 +241,10 @@ Subrogation, Independent Medical Exam, Amount Consistency.
 - *Subclasses* for `insurance_claim` are a closed list: `auto, carrier, inpatient,
   outpatient, pde, property`.
 
-**What the current 1,100 claim rows cover — and do not** (v9.3 status data)
+**What the current 1,100 claim rows cover — and do not** (v9.3 status data). The generator now
+covers all six dataset subclasses (`auto`, `property`, `carrier`, `inpatient`, `outpatient`,
+`pde`) and six more (`liability`, `workers_comp`, `life`, `travel`, `health_professional`,
+`health_institutional`).
 
 | Axis | Present | Missing or thin |
 |---|---|---|
@@ -446,7 +449,7 @@ merge.
 | Property | Property loss notice (ACORD 1 style), sworn proof of loss, flood proof of loss (FEMA) | Contents inventory, contractor estimate, receipts, mortgagee letter |
 | General liability | Notice of occurrence/claim (ACORD 3 style) | Incident report, witness statement, demand letter |
 | Workers' comp | First report of injury (state forms, IAIABC-style, ACORD 4 style) | Wage statement, physician's report, work-status note |
-| Health | CMS-1500 (professional), UB-04 (institutional) | Itemised bill, EOB, referral/authorisation, medical records cover |
+| Health | CMS-1500 (professional), UB-04 (institutional). **Built stack 21:** both forms on our own layouts (`health_professional`, `health_institutional`); structural clones of the standard forms stay in phase 6 | Itemised bill, EOB, referral/authorisation, medical records cover |
 | Dental | ADA dental claim form | Treatment plan, x-ray cover sheet |
 | Life / disability | Claimant's statement, attending physician's statement, employer's statement | Death certificate (state-style), beneficiary form |
 | Cross-line | Cover letter, fax cover sheet, email printout, claim acknowledgment, reservation of rights, denial letter, EOB/payment advice, subrogation notice | — |
@@ -562,7 +565,7 @@ multi-document claim files.
 | Template variant | family × edition × carrier skin × mode |
 | Validity | valid; invalid for a labeled reason; indeterminate (needs information) |
 | `coverage_determination` (scored) | approved, denied, partial, pending — with the finer outcome (refer to investigation, request documents, duplicate-close, reopen) in Layer B |
-| `intent` (scored) | claim_filing, coverage_determination, loss_report, other (`claim_data_record` stays with the CMS rows) |
+| `intent` (scored) | claim_filing, coverage_determination, loss_report, other (`claim_data_record` is generated, on the CMS Medicare rows only) |
 | Checklist evidence | which of the ten `claim_checklist` categories the document states |
 | Fill mode | typed, printed-from-system, handwritten, mixed |
 | Quality tier | T0–T4 for text, Q1–Q5 for images (section 9) |
@@ -844,7 +847,12 @@ suite must not be able to produce something usable as a real submission.
 
 - All people, policies and identifiers are synthetic and drawn from ranges that cannot be
   real (reserved phone prefixes, never-issued tax-ID ranges, non-routable email domains).
-- Carrier, agency and provider names are invented; no real company names or logos.
+- Carrier, agency and provider names are invented; no real company names or logos. The four
+  CMS subclasses (`carrier`, `inpatient`, `outpatient`, `pde`) name `CMS Medicare` and use
+  Medicare Summary Notice and Part D wording, to match the mailroom dataset **[owner's decision,
+  2026-12-11; an exception to the invented-names rule]**. Their people, NPIs (which fail the
+  NPI check digit), NDCs (labeler `00000`) and amounts stay synthetic, the layout is our own,
+  and the synthetic margin band stays.
 - Police, fire, court and medical attachments name only invented agencies, courts,
   facilities, officers and case numbers, and never reproduce a real seal, badge, caption
   format or official form number. These are the documents most open to misuse, so the
@@ -873,10 +881,10 @@ Each phase ends with something usable by the mailroom team.
 | 0 Foundations | Repo skeleton, config, seeding, CLI, local checks (`pytest`; no GitHub Actions; the `scripts/check.sh` wrapper follows with the noise phases), pinned contract versions | `icm generate --config configs/smoke.yaml --out out/smoke` runs and is deterministic |
 | 1 Schema and export | Layer A binding, Layer B models, mailroom row exporter, contract and perfect-answer tests | Hand-written fixture rows run through the frozen sandbox and score 1.0 against themselves; mailroom-dojo module planned |
 | 2 World + rules | World sampler, rule engine with reason codes, defect registry, double derivation for auto, property and liability | Invariant and double-derivation tests pass over 10k claims |
-| 3 First claim files, three renditions | Render engine (layout → PDF, page images, text) and templates for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement; plus the core attachments (police report, medical bill, estimate, receipt, cover letter); claim packages | A balanced set covering every `claim_type`, determination and intent value exists as PDF, clean image and clean text; text rows and packages scored and imported in mailroom-dojo; contact sheets reviewed for likeness. **Built**, except the health line and the frozen-sandbox baseline run, which is superseded by mailroom-dojo as the scorer and stays open only as an optional comparison |
+| 3 First claim files, three renditions | Render engine (layout → PDF, page images, text) and templates for the missing cells: denial, partial-approval and reservation-of-rights letters; adjuster report; liability notice; workers' comp first report; life claimant's statement; plus the core attachments (police report, medical bill, estimate, receipt, cover letter); claim packages | A balanced set covering every `claim_type`, determination and intent value exists as PDF, clean image and clean text; text rows and packages scored and imported in mailroom-dojo; contact sheets reviewed for likeness. **Built**, including the health lines (stack 21), except the frozen-sandbox baseline run, which is superseded by mailroom-dojo as the scorer and stays open only as an optional comparison |
 | 4 Noise, all renditions | Content and fill noise; capture noise Q1–Q5 on images with real OCR text; text ladder T1–T4; extractability status and document grades | Paired set at every grade; score drop attributable per grade and field; unreadable fields correctly unscored |
 | 5 Full attachment library and claim-file defects | Legal papers, transcripts, medical records, identity and status documents; cross-document conflicts; missing and stray attachments; streams with distractors | Every attachment family renders; claim files import in mailroom-dojo; grouping and review expectations scored. **In progress:** the library is built (20 kinds across authority, medical, costs, correspondence, legal, transcripts, identity and evidence families, with attachment-internal entities in the sidecar); claim-file defects (conflicting, stray and duplicate attachments, routed to review as `boss_conflict` and registered in `file_defects.jsonl`) are built; streams with distractor mail are next |
-| 6 Standard form layouts | Structural clones of the standard loss-notice families; health professional, institutional and dental forms; bring-your-own-blank fill | Round-trip test passes on every field of every form |
+| 6 Standard form layouts | Structural clones of the standard loss-notice families and of the health professional and institutional forms (our own layouts are built); dental forms; bring-your-own-blank fill | Round-trip test passes on every field of every form |
 | 7 Image-input experiments | Image rows and scoring for multimodal models in mailroom-dojo: classification and extraction from page images alone | Text-input and image-input runs compared on identical claims, by quality grade |
 | 8 Calibration loop | External comparator suite; realism calibration; failure-driven generation ("more of what the pipeline gets wrong") | Pipeline error analysis feeds back into dataset configs |
 

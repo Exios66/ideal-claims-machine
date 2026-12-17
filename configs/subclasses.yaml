@@ -1,0 +1,17 @@
+# Every insurance claim subclass: the six gap-fill lines, the two commercial health forms, and the
+# four CMS Medicare tables (labelled as the mailroom dataset labels them). The run fails if a
+# required value is empty (spec section 7).
+dataset_name: ideal-claims-subclasses
+seed: 20261211
+as_of_date: 2026-12-01
+n_claims: 600
+lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1,
+              health_professional: 1, health_institutional: 1,
+              medicare_carrier: 1, medicare_inpatient: 1, medicare_outpatient: 1, medicare_pde: 1}
+defect_rate: 0.6
+require_coverage:
+  subclass: [auto, property, liability, workers_comp, life, travel, health_professional, health_institutional,
+             carrier, inpatient, outpatient, pde]
+  claim_type: [auto, property, liability, health, life, workers_comp, other]
+  intent: [claim_filing, coverage_determination, loss_report, claim_data_record, other]
+  coverage_determination: [approved, denied, partial, pending]

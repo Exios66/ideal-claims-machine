@@ -95,3 +95,18 @@ def test_existing_configs_are_unchanged():
                 if p.is_file() and p.name != "manifest.json":
                     seen[f"{name}/{p.relative_to(d)}"] = hashlib.sha256(p.read_bytes()).hexdigest()
     assert seen == recorded
+
+
+def test_phase3_120_is_unchanged():
+    """The same, 120 claims of phase3.yaml: byte-identical to the stack's base commit (also a check.sh step)."""
+    recorded = dict(line.split("  ", 1)[::-1] for line in (ROOT / "tests/data/phase3-120.sha256").read_text().splitlines())
+    raw = yaml.safe_load((ROOT / "configs/phase3.yaml").read_text())
+    raw.update(n_claims=120, renditions=["text"])
+    raw.pop("require_coverage", None)
+    seen: dict[str, str] = {}
+    with tempfile.TemporaryDirectory() as d:
+        write_dataset(GenConfig.model_validate(raw), d)
+        for p in sorted(Path(d).rglob("*")):
+            if p.is_file() and p.name != "manifest.json":
+                seen[f"phase3/{p.relative_to(d)}"] = hashlib.sha256(p.read_bytes()).hexdigest()
+    assert seen == recorded

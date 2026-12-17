@@ -1,6 +1,6 @@
 # Phase 3 set: every line built so far, every determination and intent, claim files with
-# attachments. The run fails if a required value is empty (spec section 7). Health comes with
-# its standard forms (phase 6); claim_data_record is the CMS rows' intent and is never generated.
+# attachments. The run fails if a required value is empty (spec section 7). The health lines and
+# the CMS rows (claim_data_record) are in configs/subclasses.yaml.
 dataset_name: ideal-claims-phase3
 seed: 20261207
 as_of_date: 2026-12-01

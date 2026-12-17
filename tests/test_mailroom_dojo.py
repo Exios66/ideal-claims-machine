@@ -94,11 +94,8 @@ def test_core_fields_are_core_v4():
 # --- perfect answers under dojo's scorer -----------------------------------------------------
 
 
-#: Every line the generator builds, so the checks cover every claim form and attachment.
-# The eight claim-file lines; the Medicare lines join in Task 3 and Task 5 restores the derivation
-# from SUBCLASS_BY_LINE.
-ALL_LINES = {line: 1.0 for line in ("auto", "property", "liability", "workers_comp", "life", "travel",
-                                    "health_professional", "health_institutional")}
+#: Every line the generator builds, so the checks cover every claim form, attachment and subclass.
+ALL_LINES = {line: 1.0 for line in contract.SUBCLASS_BY_LINE}
 
 
 def _documents(n_claims: int = 150, seed: int = 5):
@@ -122,6 +119,38 @@ def test_ground_truth_scores_perfectly_under_dojo(profile):
         subclasses.add(subclass)
     assert set(contract.CORE_FIELDS) | {"coverage_determination", "denial_reasons", "adjuster"} <= scored
     assert {contract.subclass_for(k) for k in ALL_LINES} <= subclasses
+
+
+@pytest.mark.parametrize("table", contract.CMS_SOURCE_TABLES)
+def test_cms_rows_score_perfectly_under_the_variant(profile, table):
+    """dojo's Hub importer marks a CMS row with ``cms_source_table`` in its expected values, which is
+    what switches the ``cms_desynpuf`` variant on; the test does the same, and proves it is in effect:
+    one wrong digit in a provider NPI lowers ``supporting_documents`` below 1.0."""
+    import re
+
+    from mailroom_dojo.field_scoring import score_extraction
+
+    lob = next(k for k, v in contract.SUBCLASS_BY_LINE.items() if v == table)
+    npi_seen = 0
+    for gen in generate(GenConfig(n_claims=20, seed=9, lob_weights={lob: 1})):
+        [doc] = gen.documents
+        truth = {n: f.value for n, f in doc.fields.items()}
+        expected = {**truth, "cms_source_table": table}
+        result = score_extraction(profile, contract.DOC_TYPE, truth, expected, doc_text=doc.doc_text, subclass=table)
+        assert result.overall_score == 1.0 and result.audit_support["verified_precision"] == 1.0, (
+            table, result.field_scores)
+        assert "supporting_documents" in result.field_scores
+        items = list(truth["supporting_documents"])
+        at = next((i for i, item in enumerate(items) if re.fullmatch(r"provider NPI \d{10}", item)), None)
+        if at is None:
+            continue
+        npi_seen += 1
+        digit = items[at][-1]
+        wrong = dict(truth, supporting_documents=items[:at] + [items[at][:-1] + str((int(digit) + 1) % 10)]
+                     + items[at + 1:])
+        near = score_extraction(profile, contract.DOC_TYPE, wrong, expected, doc_text=doc.doc_text, subclass=table)
+        assert near.field_scores["supporting_documents"] < 1.0, (table, items[at], near.field_scores)
+    assert npi_seen or table == "pde"
 
 
 def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):
@@ -218,6 +247,9 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles, file_defect_rat
                 continue
             assert row["fields"][field]["presence"] == presence[field], (doc_id, field)
             assert row["fields"][field]["presence"] != "unlabeled", (doc_id, field)
+        if want["expected_subclass"] in contract.CMS_SOURCE_TABLES:
+            assert row["subclass"] == want["expected_subclass"], doc_id
+            assert row["fields"]["adjuster"]["presence"] == "schema_documented_absence", doc_id
 
 
 # --- text noise (spec section 9): graded sets score and import the same way -----------------
@@ -423,7 +455,7 @@ def test_dfe_expectations_score_perfectly_under_dojo(tmp_path):
     assert profile.field_types("attachment") == dict(spec.FIELD_TYPES)
 
     data = tmp_path / "data"
-    write_dataset(GenConfig(n_claims=60, seed=23, lob_weights=ALL_LINES, file_defect_rate=0.6), data)
+    write_dataset(GenConfig(n_claims=150, seed=23, lob_weights=ALL_LINES, file_defect_rate=0.6), data)
     text = {r["filename"]: r["doc_text"] for r in map(json.loads, (data / "default.jsonl").read_text().splitlines())}
     kinds_seen, dispositions = set(), set()
     for row in map(json.loads, (data / "dfe.jsonl").read_text().splitlines()):

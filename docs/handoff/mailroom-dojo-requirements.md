@@ -46,8 +46,8 @@ The generator emits these `expected_subclass` values, which dojo's `insurance_cl
 | `workers_comp` | Workers' compensation | Built now |
 | `life` | Life | Built now |
 | `travel` | Travel (`claim_type` `other`) | Built now |
-| `health_professional` | Professional health claim form | Planned. Not `carrier`: see below |
-| `health_institutional` | Institutional health claim form | Planned. Not `inpatient`/`outpatient` |
+| `health_professional` | Professional health claim form | Built now. Not `carrier`: see below |
+| `health_institutional` | Institutional health claim form | Built now. Not `inpatient`/`outpatient` |
 
 Until a token is registered, dojo scores the row on the class core, which is correct but
 coarse. Places to add each token:
@@ -58,9 +58,11 @@ coarse. Places to add each token:
   fits (`liability` with `auto` and `property` in `property_casualty`, if the owner agrees);
 - the derived lineage files (`derive_schemas.py`), logged in `admission-log.jsonl`.
 
-The generator never emits `carrier`, `inpatient`, `outpatient` or `pde`: in dojo those are CMS
-DE-SynPUF source tables and select the `cms_desynpuf` row variant (`cms_source_table` added,
-`adjuster` and `denial_reasons` documented-absent). The audit refuses them.
+The generator emits all four CMS tables, labelled for the `cms_desynpuf` variant: in dojo
+`carrier`, `inpatient`, `outpatient` and `pde` are CMS DE-SynPUF source tables and select that row
+variant (`cms_source_table` added, `adjuster` and `denial_reasons` documented-absent). The audit
+checks the variant's rules. Dojo's Hub importer derives `cms_source_table` from the subclass; a
+direct `score_extraction` call must put it in the expected values.
 
 ### 2. Specialist prompts per new subclass (ADR-0019, tracker #21)
 

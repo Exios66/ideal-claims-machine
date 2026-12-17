@@ -110,6 +110,36 @@ for grade in Q3 Q5; do
   twice "$grade" --config configs/smoke.yaml --n-claims 4 --renditions text,pdf,png --image-grade "$grade"
 done
 
+echo "== every subclass (six lines, two health forms, four CMS tables): deterministic, conform, covered, rendered"
+twice subclasses --config configs/subclasses.yaml --n-claims 240
+python - "$out/subclasses-pdf.yaml" <<'PY'  # the same lines, small: the coverage requirement is for the full set
+import sys, yaml
+raw = yaml.safe_load(open("configs/subclasses.yaml"))
+raw.pop("require_coverage")
+open(sys.argv[1], "w").write(yaml.safe_dump(raw))
+PY
+twice subclasses-pdf --config "$out/subclasses-pdf.yaml" --n-claims 36 --renditions text,pdf
+
+echo "== existing configs still write the base branch's bytes (phase 3, 120 claims; every file but manifest.json)"
+python - "$out" <<'PY'
+import hashlib, sys, tempfile, yaml
+from pathlib import Path
+from icm.config import GenConfig
+from icm.export.mailroom import write_dataset
+raw = yaml.safe_load(Path("configs/phase3.yaml").read_text())
+raw.update(n_claims=120, renditions=["text"])
+raw.pop("require_coverage", None)
+seen = {}
+with tempfile.TemporaryDirectory() as d:
+    write_dataset(GenConfig.model_validate(raw), d)
+    for p in sorted(Path(d).rglob("*")):
+        if p.is_file() and p.name != "manifest.json":
+            seen[f"phase3/{p.relative_to(d)}"] = hashlib.sha256(p.read_bytes()).hexdigest()
+recorded = dict(line.split("  ", 1)[::-1] for line in Path("tests/data/phase3-120.sha256").read_text().splitlines())
+if seen != recorded:
+    sys.exit("phase3.yaml output differs from tests/data/phase3-120.sha256: " + ", ".join(sorted(k for k in seen.keys() | recorded.keys() if seen.get(k) != recorded.get(k))))
+PY
+
 echo "== releases: a small one builds and regenerates exactly; does this generator still reproduce each committed release?"
 icm release build tests/data/release-smoke.yaml --out "$out/release-smoke" --allow-dirty >/dev/null
 icm release verify "$out/release-smoke/release.json" >/dev/null

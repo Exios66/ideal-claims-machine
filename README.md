@@ -13,14 +13,14 @@ The full design and build plan is in
 
 ## Status
 
-Phases 0–3 of the plan are built (phase 3 except the health lines), and phase 4 has its text
+Phases 0–3 of the plan are built (the health lines included), and phase 4 has its text
 and scan grades:
 
 | Built | Not yet built |
 |---|---|
-| Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
+| Seeded, reproducible generation and a CLI | Structural clones of standard health forms, dental forms (phase 6) |
 | The mailroom's 17-field claim schema, checked against mailroom-dojo | Checkbox marks; a calibration against real scanned mail (phase 4 extras) |
-| Claim worlds for auto, property, liability, workers' comp, life and travel | |
+| Claim worlds for auto, property, liability, workers' comp, life, travel, two commercial health forms and the four CMS Medicare records | |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
 | Claim files: claim form, 20 attachment kinds, adjuster's report, letters | |
@@ -68,6 +68,35 @@ always produces the same bytes, and claim number 17 is the same claim in a run o
 | `packages.jsonl` | One archive package per claim file: the claim form as parent, its attachments nested under it |
 | `splits/<split_id>/` | With `splits`: the dev, calibration and held-out assignments in dojo's split format |
 | `other_bin.jsonl` | With `other_mail`: for every non-claim document, what routing and triage of the `other` bin must do |
+
+## Subclasses
+
+Every line of business maps to one `expected_subclass` token (`contract.SUBCLASS_BY_LINE`), and
+`lob_weights` may name any of them. `configs/subclasses.yaml` builds all twelve and requires
+every one to appear.
+
+| Line | Subclass | Documents | Notes |
+|---|---|---|---|
+| `auto` | `auto` | claim form, repair estimate, photos | |
+| `property` | `property` | claim form, contractor estimate, photos | |
+| `liability` | `liability` | claim form, incident report | |
+| `workers_comp` | `workers_comp` | claim form, medical bill, wage statement | |
+| `life` | `life` | claim form, death certificate, beneficiary form | |
+| `travel` | `travel` | claim form, receipts, itinerary | `claim_type` `other` |
+| `health_professional` | `health_professional` | professional claim form, medical bill, optional physician's report | Invented carriers, ICD-10-CM codes; our own layout, not a CMS-1500 clone |
+| `health_institutional` | `health_institutional` | institutional claim form, medical bill, optional physician's report | As above |
+| `medicare_carrier` | `carrier` | Medicare Summary Notice, Part B (physician/supplier) | CMS Medicare, as in the mailroom dataset (owner's decision, 2026-12-11) |
+| `medicare_outpatient` | `outpatient` | Medicare Summary Notice, Part B (outpatient facility) | as above |
+| `medicare_inpatient` | `inpatient` | Medicare Summary Notice, Part A (inpatient stay) | as above |
+| `medicare_pde` | `pde` | Medicare Part D pharmacy statement | as above |
+
+The four Medicare lines are one record each, not claim files: always approved, one document, no
+cover letter, no defects, no packages, no DFE or foreign rows. They are labelled as the dataset
+labels its CMS rows (`claim_type` `health`, `intent` `claim_data_record`, `adjuster` and
+`denial_reasons` documented absent), so dojo scores them with its `cms_desynpuf` variant, and the
+audit checks that variant's rules. The people, identifiers and amounts stay synthetic: NPIs fail
+the NPI check digit, NDC labelers are `00000`, and the layout is our own, under the mandatory
+synthetic margin band.
 
 ## Claim files
 
