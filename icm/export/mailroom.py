@@ -515,12 +515,15 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
             lines["renditions"].extend(_dump(r) for r in records)
         bundles = bundle_rows_for(cfg, gen, rows, records, out)
         claim_file = [b["ground_truth"]["document_id"] for b in bundles if b["ground_truth"]["group_role"] == "claim_file"]
-        attachments, package = dfe.expectations(
-            gen.claim, gen.documents, gen.layouts or [None] * len(gen.documents),
-            gen.file or [{} for _ in gen.documents], rows, claim_file[0] if claim_file else None)
-        lines["dfe"].extend(_dump(r) for r in attachments)
-        package_at = len(lines["packages"])
-        lines["packages"].append(_dump(package))
+        # A Medicare matter is one record with no claim form to be a package's parent: no DFE or package rows.
+        package_at = package = None
+        if not ref.LINES[gen.claim.lob].cms_table:
+            attachments, package = dfe.expectations(
+                gen.claim, gen.documents, gen.layouts or [None] * len(gen.documents),
+                gen.file or [{} for _ in gen.documents], rows, claim_file[0] if claim_file else None)
+            lines["dfe"].extend(_dump(r) for r in attachments)
+            package_at = len(lines["packages"])
+            lines["packages"].append(_dump(package))
         for bundle in bundles:
             lines["bundles_default"].append(_dump(bundle["default"]))
             lines["bundles_ground_truth"].append(_dump(bundle["ground_truth"]))
@@ -545,8 +548,8 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
             coverage["|".join((gen.claim.lob, gen.decision.determination, gt["gt_fields"]["intent"],
                                gen.defect.kind if gen.defect else "clean"))] += 1
         # Unrelated mail in the envelope: written after the claim file's own rows, listed by its package.
-        foreign = foreign_mail.foreign_for(cfg, gen.claim.index, package["matter_id"],
-                                           [d.group_role for d in gen.documents])
+        foreign = None if package is None else foreign_mail.foreign_for(
+            cfg, gen.claim.index, package["matter_id"], [d.group_role for d in gen.documents], gen.claim.lob)
         if foreign is not None:
             package["foreign"] = [foreign_mail.package_entry(r)
                                   for r in _mail_into(cfg, out, renderer, lines, hub_splits, [foreign])]

@@ -179,11 +179,11 @@ def test_claim_level_documents_carry_the_core_v4_fields(cfg, tmp_path):
     assert any("lacks core v4 fields: ['date_filed']" in f for f in audit(tmp_path))
 
 
-def test_subclasses_never_use_a_cms_source_table(cfg, tmp_path):
+def test_a_claim_file_never_wears_a_cms_source_table(cfg, tmp_path):
     assert not {contract.subclass_for(k) for k in ref.CLAIM_FILE_LINES} & set(contract.CMS_SOURCE_TABLES)
     write_dataset(cfg, tmp_path)
     _edit_first_truth_row(tmp_path, lambda row: row.update(expected_subclass="carrier"))
-    assert any("is a CMS source table" in f for f in audit(tmp_path))
+    assert any("not a CMS record" in f for f in audit(tmp_path))
 
 
 def test_hub_export_layout(cfg, tmp_path):

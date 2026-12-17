@@ -78,3 +78,176 @@ def test_a_cms_line_with_defects_on_does_not_raise_or_shift_other_claims():
         alone = generate_claim(only, index)
         assert gen.claim.model_dump() == alone.claim.model_dump()
         assert [d.doc_text for d in gen.documents] == [d.doc_text for d in alone.documents]
+
+
+# ---- Task 4: export, packages, audit ----------------------------------------------------------
+
+import json
+
+from icm.audit.contract import audit
+from icm.export.mailroom import write_dataset
+from icm.schema import contract
+from icm.world import reference as ref
+
+
+def _rows(root, name):
+    return [json.loads(x) for x in (root / name).read_text().splitlines() if x]
+
+
+def _mutate_first(root, mutate, name="ground_truth.jsonl"):
+    path = root / name
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    gt = row["gt_fields"]
+    presence = json.loads(gt["gt_presence"])
+    mutate(gt, presence)
+    gt["gt_presence"] = json.dumps(presence)
+    path.write_text("\n".join([json.dumps(row), *lines[1:]]) + "\n")
+
+
+def test_mixed_subclass_set_audits_clean(tmp_path):
+    cfg = GenConfig(n_claims=96, seed=21, lob_weights={k: 1 for k in ref.LINES},
+                    require_coverage={"subclass": list(dict.fromkeys(contract.SUBCLASS_BY_LINE.values()))})
+    write_dataset(cfg, tmp_path)
+    assert audit(tmp_path) == []
+
+
+@pytest.mark.parametrize("mutate,finding", [
+    (lambda gt, p: gt.update(claim_type="auto"), "claim_type"),
+    (lambda gt, p: (gt.update(adjuster='Pat Doe'), p.update(adjuster="populated")), "adjuster"),
+    (lambda gt, p: gt.update(supporting_documents='["provider 12345"]'), "supporting_documents"),
+    (lambda gt, p: gt.update(insurer='Harbor Mutual'), "insurer"),
+    (lambda gt, p: gt.update(intent="claim_filing"), "intent"),
+    (lambda gt, p: (gt.update(denial_reasons='["Not covered"]'), p.update(denial_reasons="populated")), "denial_reasons"),
+])
+def test_cms_rows_breaking_the_variant_are_found(tmp_path, mutate, finding):
+    write_dataset(GenConfig(n_claims=4, seed=3, lob_weights={"medicare_carrier": 1}), tmp_path)
+    assert audit(tmp_path) == []
+    _mutate_first(tmp_path, mutate)
+    assert any(finding in f and "cms_desynpuf" in f for f in audit(tmp_path)), audit(tmp_path)
+
+
+def test_a_valid_looking_npi_is_found(tmp_path):
+    write_dataset(GenConfig(n_claims=4, seed=3, lob_weights={"medicare_carrier": 1}), tmp_path)
+    row = _rows(tmp_path, "ground_truth.jsonl")[0]
+    docs = json.loads(row["gt_fields"]["supporting_documents"])
+    real = next(str(n) for n in range(1000000000, 1000000100) if medical.npi_is_valid(str(n)))
+    docs[0] = f"provider NPI {real}"
+    _mutate_first(tmp_path, lambda gt, p: gt.update(supporting_documents=json.dumps(docs)))
+    assert any("Luhn" in f for f in audit(tmp_path))
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda gt, p: gt.update(insurer='CMS Medicare'),
+    lambda gt, p: gt.update(intent="claim_data_record"),
+])
+def test_non_cms_rows_may_not_claim_to_be_medicare(tmp_path, mutate):
+    write_dataset(GenConfig(n_claims=4, seed=3, lob_weights={"auto": 1}), tmp_path)
+    _mutate_first(tmp_path, mutate)
+    assert any("not a CMS record" in f for f in audit(tmp_path))
+
+
+def test_a_claim_note_with_a_cms_label_is_found(tmp_path):
+    write_dataset(GenConfig(n_claims=4, seed=3, lob_weights={"auto": 1}), tmp_path)
+    row = _rows(tmp_path, "ground_truth.jsonl")[0]
+    assert row["expected_subclass"] == "auto"
+    path = tmp_path / "ground_truth.jsonl"
+    lines = path.read_text().splitlines()
+    row["expected_subclass"] = "carrier"
+    path.write_text("\n".join([json.dumps(row), *lines[1:]]) + "\n")
+    assert any("CMS subclass" in f and "not a CMS record" in f for f in audit(tmp_path))
+
+
+def _bundle_ids(root):
+    return {r["matter_id"] for r in _rows(root, "packages.jsonl")}
+
+
+def test_cms_matters_ship_no_packages(tmp_path):
+    kw = {"n_claims": 24, "seed": 7, "bundles": ["claim_submission", "claim_file"], "foreign_document_rate": 1.0}
+    mixed, alone = tmp_path / "mixed", tmp_path / "auto"
+    cfg = GenConfig(lob_weights={"auto": 1, "medicare_inpatient": 1}, **kw)
+    write_dataset(cfg, mixed)
+    write_dataset(GenConfig(lob_weights={"auto": 1}, **kw), alone)
+    claims = {c["claim"]["claim_id"]: c["claim"] for c in _rows(mixed, "claims.jsonl")}
+    cms_matters = {r["matter_id"] for r in _rows(mixed, "ground_truth.jsonl")
+                   if r["group_role"] == "claim_record"}
+    assert cms_matters
+    for name in ("packages.jsonl", "dfe.jsonl", "bundles.jsonl", "bundles_ground_truth.jsonl"):
+        for row in _rows(mixed, name):
+            blob = json.dumps(row)
+            assert not any(m in blob for m in cms_matters), name
+    assert audit(mixed) == [] and audit(alone) == []
+    auto_idx = [c["index"] for c in claims.values() if c["lob"] == "auto"]
+    assert auto_idx
+    want = {r["matter_id"]: r for r in _rows(alone, "packages.jsonl")}
+    got = {r["matter_id"]: r for r in _rows(mixed, "packages.jsonl")}
+    assert got and all(got[m] == want[m] for m in got)
+    assert len(got) == len(auto_idx)
+
+
+def test_cms_matters_are_neither_foreign_nor_shifted(tmp_path):
+    kw = {"n_claims": 20, "seed": 11, "bundles": ["claim_submission", "claim_file"], "foreign_document_rate": 1.0}
+    mixed, alone = tmp_path / "mixed", tmp_path / "auto"
+    write_dataset(GenConfig(lob_weights={"auto": 1, "medicare_carrier": 1}, **kw), mixed)
+    write_dataset(GenConfig(lob_weights={"auto": 1}, **kw), alone)
+    cms_idx = {c["claim"]["index"] for c in _rows(mixed, "claims.jsonl")
+               if ref.LINES[c["claim"]["lob"]].cms_table}
+    assert cms_idx
+    from icm.export.mailroom import matter_of
+
+    cfg = GenConfig(lob_weights={"auto": 1, "medicare_carrier": 1}, **kw)
+    cms_matters = {matter_of(cfg, i) for i in cms_idx}
+    foreign = [m for r in _rows(mixed, "packages.jsonl") for m in r.get("foreign", [])]
+    assert foreign and not any(m["matter_id"].endswith(f"-{i:06d}") for m in foreign for i in cms_idx)
+    assert not cms_matters & _bundle_ids(mixed)
+    want = {r["matter_id"]: r for r in _rows(alone, "packages.jsonl")}
+    got = {r["matter_id"]: r for r in _rows(mixed, "packages.jsonl")}
+    # Same seed and indices: every auto matter present in both has the same package rows, foreign entries too.
+    same_cfg_matter = {i: matter_of(cfg, i) for i in range(20) if i not in cms_idx}
+    assert same_cfg_matter and all(got[m] == want[m] for m in same_cfg_matter.values())
+
+
+def test_cms_core_lost_to_text_noise_goes_to_review(tmp_path):
+    write_dataset(GenConfig(n_claims=60, seed=4, text_grade="T4",
+                            lob_weights={k: 1 for k in CMS}), tmp_path)
+    gt_rows = _rows(tmp_path, "ground_truth.jsonl")
+    lost = 0
+    for row in gt_rows:
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        assert presence["adjuster"] == presence["denial_reasons"] == "schema_documented_absence"
+        if any(presence[f] == "pending_annotation" for f in contract.CORE_FIELDS):
+            lost += 1
+            assert (row["review_expected"], row["review_reason"]) == ("true", "reporting_incomplete")
+    assert lost, "T4 should destroy a core field somewhere"
+    assert audit(tmp_path) == []
+
+
+def test_claim_notes_draw_only_among_claim_file_lines(tmp_path):
+    import random
+
+    from icm.mail.boundary import claim_note
+
+    cfg = GenConfig(lob_weights={"medicare_carrier": 1, "medicare_pde": 1})
+    seen = set()
+    for i in range(60):
+        note = claim_note(cfg, i, f"m{i}", random.Random(i))
+        seen.add(note.subclass)
+        assert note.label.fields["insurer"].value != "CMS Medicare"
+        assert note.label.fields["intent"].value == "claim_filing"
+    assert seen and seen.isdisjoint(contract.CMS_SOURCE_TABLES)
+    assert seen <= {contract.SUBCLASS_BY_LINE[k] for k in GenConfig().lob_weights}
+    # With a claim-file line also weighted, only that line is drawn among the weighted ones.
+    both = GenConfig(lob_weights={"medicare_carrier": 5, "life": 1})
+    assert {claim_note(both, i, "m", random.Random(i)).subclass for i in range(30)} == {"life"}
+
+
+def test_a_medicare_only_config_with_the_other_bin_has_claim_notes_on_claim_file_lines(tmp_path):
+    from icm.config import OtherMailConfig
+
+    write_dataset(GenConfig(n_claims=6, seed=9, lob_weights={"medicare_carrier": 1, "medicare_pde": 1},
+                            other_mail=OtherMailConfig(n_matters=60, hard_positive_rate=1.0)), tmp_path)
+    notes = [r for r in _rows(tmp_path, "ground_truth.jsonl") if r["group_role"] == "claim_note"]
+    assert notes and all(r["expected_subclass"] not in contract.CMS_SOURCE_TABLES for r in notes)
+    assert all(r["gt_fields"]["insurer"] != "CMS Medicare" and r["gt_fields"]["intent"] == "claim_filing"
+               for r in notes)
+    assert audit(tmp_path) == []

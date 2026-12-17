@@ -53,7 +53,10 @@ def _reclaim(doc_class: str, group: str, risk: str) -> dict:
 
 
 def claim_note(cfg, index: int, matter_id: str, rng: random.Random) -> MailDocument:
-    lob = rng.choice(sorted(cfg.lob_weights))
+    # A Medicare matter is one CMS record, never a note: draw among the weighted claim-file lines.
+    lines = sorted(k for k in cfg.lob_weights if not ref.LINES[k].cms_table)
+    lob = rng.choice(lines or sorted(k for k in type(cfg).model_fields["lob_weights"].default
+                                     if not ref.LINES[k].cms_table))
     claim = sample_claim(substream(cfg.seed, "note-claim", index), NOTE_BASE + index, lob, cfg.as_of_date)
     peril = ref.LINES[lob].peril(claim.loss.peril)
     written = claim.date_filed

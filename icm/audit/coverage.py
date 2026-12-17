@@ -17,7 +17,7 @@ from ..world.reference import LINES
 AXES: dict[str, tuple[str, ...] | None] = {
     "line": tuple(LINES),
     "claim_type": contract.CLAIM_TYPES,
-    "subclass": tuple(contract.SUBCLASS_BY_LINE.values()),
+    "subclass": tuple(dict.fromkeys(contract.SUBCLASS_BY_LINE.values())),
     "coverage_determination": contract.DETERMINATIONS,
     "intent": contract.INTENTS,
     "group_role": None,

@@ -255,11 +255,10 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
             findings.append(where + f"expected class is {row['expected']!r}")
         elif row["expected_specialist"] != REGISTRY[row["expected"]].specialist:
             findings.append(where + f"routed to {row['expected_specialist']!r}, not the class's specialist")
-        if row["expected_subclass"] in contract.CMS_SOURCE_TABLES:
-            findings.append(where + f"subclass {row['expected_subclass']!r} is a CMS source table, "
-                            "which dojo scores with the cms_desynpuf variant")
-        elif row["expected_subclass"] not in (*contract.KNOWN_SUBCLASSES, *contract.NEW_SUBCLASSES):
+        if row["expected_subclass"] not in (*contract.KNOWN_SUBCLASSES, *contract.NEW_SUBCLASSES):
             findings.append(where + f"unknown subclass {row['expected_subclass']!r}")
+        degraded = {f for f, s in status.items() if s == "degraded"}
+        findings += [where + f for f in cms_findings(row, native, presence, text, degraded)]
         # insurance_claim/core@v4: a document that speaks for the claim states all seven core fields.
         # Under text noise a core field may be unreadable instead; the document then goes to review.
         if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
@@ -322,6 +321,51 @@ def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
                         findings.append(where + f"{field} entry {piece[:40]!r} is not in the text verbatim")
         by_matter.setdefault(row["matter_id"], []).append(row)
     return by_matter
+
+
+#: The shapes of a CMS supporting-document item (``cms_doc_ref``): what the scorer parses.
+DOC_REF = re.compile(r"provider NPI \d{10}|NDC \d{11}|facility provider \d{2}\d{2}[A-Z]{2}|HCPCS detail \(\d+ codes\)")
+
+
+def cms_findings(row: dict[str, Any], native: dict[str, Any], presence: dict[str, Any], text: str,
+                 degraded: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    """The ``cms_desynpuf`` rules (dojo's variant) for a CMS Medicare record, and the reverse: a
+    document that is not one may not wear a CMS label. ``degraded`` names fields whose printed
+    form text noise damaged, which are not checked against the text."""
+    from ..world import medical
+
+    is_cms_label = row["expected_subclass"] in contract.CMS_SOURCE_TABLES
+    is_record = row["group_role"] == "claim_record"
+    if not is_cms_label and not is_record:
+        out = []
+        if native.get("insurer") == contract.CMS_INSURER:
+            out.append(f"insurer is {contract.CMS_INSURER!r} but the document is not a CMS record")
+        if native.get("intent") == "claim_data_record":
+            out.append("intent is 'claim_data_record' but the document is not a CMS record")
+        return out
+    if is_cms_label != is_record:
+        return [(f"subclass {row['expected_subclass']!r} and group role {row['group_role']!r} disagree: "
+                 "a CMS subclass labels a claim_record, and the document is not a CMS record otherwise")]
+    out = []
+    if native.get("claim_type") != "health":
+        out.append(f"cms_desynpuf: claim_type is {native.get('claim_type')!r}, not 'health'")
+    if presence.get("insurer") == "populated" and native.get("insurer") != contract.CMS_INSURER:
+        out.append(f"cms_desynpuf: insurer is {native.get('insurer')!r}, not {contract.CMS_INSURER!r}")
+    if native.get("intent") != "claim_data_record":
+        out.append(f"cms_desynpuf: intent is {native.get('intent')!r}, not 'claim_data_record'")
+    for field in ("adjuster", "denial_reasons"):
+        if presence.get(field) != "schema_documented_absence":
+            out.append(f"cms_desynpuf: {field} must be schema_documented_absence, is {presence.get(field)!r}")
+    items = native.get("supporting_documents") or []
+    for item in items:
+        if not isinstance(item, str) or not DOC_REF.fullmatch(item):
+            out.append(f"cms_desynpuf: supporting_documents item {item!r} has no cms_doc_ref shape")
+            continue
+        if item not in text and "supporting_documents" not in degraded:
+            out.append(f"cms_desynpuf: supporting_documents item {item!r} is not in the text verbatim")
+        if item.startswith("provider NPI") and medical.npi_is_valid(item.split()[-1]):
+            out.append(f"cms_desynpuf: NPI {item.split()[-1]} passes the Luhn check, so it could be real")
+    return out
 
 
 #: List fields whose every entry is printed verbatim (``keywords`` name the document, not its text).

@@ -34,9 +34,9 @@ def matter_id(seed: int, index: int) -> str:
     return f"ICM-FOREIGN-s{seed}-{index:06d}"
 
 
-def foreign_for(cfg: Any, index: int, claim_matter: str, roles: list[str]) -> MailMatter | None:
+def foreign_for(cfg: Any, index: int, claim_matter: str, roles: list[str], lob: str) -> MailMatter | None:
     """The foreign document in claim file ``index``'s envelope, or None. ``roles`` are the claim
-    file's documents' group roles, in file order; the foreign document lands after the claim form
+    file's documents' group roles, in file order; ``lob`` is its line; the foreign document lands after the claim form
     and before the carrier's own documents, among the attachments."""
     from .. import splits
     from ..templates.library import ALL
@@ -46,7 +46,9 @@ def foreign_for(cfg: Any, index: int, claim_matter: str, roles: list[str]) -> Ma
     rng = substream(cfg.seed, "foreign", index)
     if rng.random() >= cfg.foreign_document_rate:
         return None
-    if "claim_form" not in roles:  # a Medicare record is a matter of one document: nothing to arrive beside.
+    from ..world import reference as ref
+
+    if ref.LINES[lob].cms_table:  # a Medicare record is a matter of one document: nothing to arrive beside.
         return None  # The draw above was made; the stream is this claim's own, so no other claim moves.
     kinds = sorted(KINDS)
     kind = rng.choices(kinds, weights=[KINDS[k] for k in kinds])[0]
