@@ -115,6 +115,10 @@ CONTRACTORS = ("Keystone Restoration Services", "Hearthline Builders LLC", "Gray
                "Drymark Water Mitigation", "Copperleaf Construction Co.")
 MEDICAL_PROVIDERS = ("Riverside Commons Medical Center", "Lantern Hill Urgent Care", "Mercy Vale Orthopedic Group",
                      "Westbrook Family Clinic", "Saint Anselm Regional Hospital")
+#: Hospitals: an institutional health claim's facility is its medical provider, and a facility that bills
+#: a stay is one that has beds.
+HOSPITALS = ("Riverside Commons Medical Center", "Saint Anselm Regional Hospital", "Harlow Bridge General Hospital",
+             "Cedar Ford University Hospital", "Marrow Lake Community Hospital")
 JOB_TITLES = ("Warehouse associate", "Line cook", "Delivery driver", "Machine operator", "Retail clerk",
               "Maintenance technician", "Home health aide", "Carpenter")
 BODY_PARTS = ("lower back", "right shoulder", "left knee", "right wrist", "left hand", "neck")

@@ -64,7 +64,7 @@ def _person(rng: random.Random) -> str:
 
 
 def sample_cms_claim(rng: random.Random, index: int, line: ref.Line) -> Claim:
-    from .sampler import MAX_CLAIMS, _party
+    from .sampler import MAX_CLAIMS, _email, _party
 
     if not 0 <= index < MAX_CLAIMS:
         raise ValueError(f"claim index {index} is outside the serial range [0, {MAX_CLAIMS})")
@@ -108,7 +108,8 @@ def sample_cms_claim(rng: random.Random, index: int, line: ref.Line) -> Claim:
     d["icd9"] = ",".join(icd9)
 
     person = _party(rng, "person")
-    insured = person.model_copy(update={"name": _person(rng)})
+    name = _person(rng)
+    insured = person.model_copy(update={"name": name, "email": _email(name)})
     peril = line.covered[0]
     cov = Coverage(code=line.coverage_code, name=line.coverage_name, limit_cents=line.limits[0] * 100,
                    deductible_cents=0, covered_perils=[peril.key], excluded_perils=[])

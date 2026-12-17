@@ -51,7 +51,51 @@ HCPCS: tuple[tuple[str, str], ...] = (
     ("E0601", "Home breathing pressure device"),
     ("G0283", "Electrical stimulation therapy"),
     ("Q4081", "Injection of an anemia drug"),
+    ("99221", "Initial hospital care visit, low complexity"),
+    ("99223", "Initial hospital care visit, high complexity"),
+    ("99244", "Specialist consultation, moderate complexity"),
+    ("11102", "Skin biopsy of a single lesion"),
+    ("20610", "Injection into a large joint"),
+    ("J7050", "Saline infusion, 250 cc"),
+    ("29881", "Knee arthroscopy with cartilage repair"),
+    ("47562", "Gallbladder removal by keyhole surgery"),
+    ("44970", "Appendix removal by keyhole surgery"),
+    ("01400", "Anesthesia for a knee joint procedure"),
+    ("00840", "Anesthesia for a lower abdominal procedure"),
+    ("G0378", "Hospital observation service, per hour"),
+    ("99199", "Unlisted service"),
 )
+#: The codes a commercial health line item may carry, by the item's printed description, so a form never
+#: prints a code for a service the bill does not list. Every code is in ``HCPCS``.
+CODES_FOR_ITEM: dict[str, tuple[str, ...]] = {
+    "Office visit": ("99212", "99213", "99214", "99203"),
+    "Laboratory panel": ("80053", "85025", "83036", "81001", "82947"),
+    "Diagnostic imaging": ("71046", "73721", "70450"),
+    "Specialist consultation": ("99244", "99214", "99203"),
+    "Minor procedure": ("11102", "20610", "J1100"),
+    "Room and board": ("99221", "99223", "99232"),
+    "Pharmacy": ("J2405", "J1100", "J7050"),
+    "Laboratory": ("80053", "85025", "36415", "81001"),
+    "Operating room services": ("29881", "47562", "44970"),
+    "Outpatient surgery facility fee": ("29881", "47562", "44970"),
+    "Anesthesia": ("01400", "00840"),
+    "Recovery room": ("G0378",),
+    # The items a defect adds that the plan does not cover.
+    "Missed appointment fee": ("99199",),
+    "Treatment unrelated to the claimed visit": ("99199",),
+    "Private room upgrade": ("99199",),
+    "Personal comfort items": ("99199",),
+}
+#: Our own short wording for each ICD-10-CM code in ``ICD10``, as a physician's report states a diagnosis.
+ICD10_TEXT: dict[str, str] = {
+    "E11.9": "Type 2 diabetes", "I10": "High blood pressure", "J45.909": "Asthma", "M54.5": "Low back pain",
+    "E78.5": "High cholesterol", "K21.9": "Acid reflux", "F41.9": "Anxiety", "J02.9": "Sore throat",
+    "N39.0": "Urinary tract infection", "G43.909": "Migraine", "M25.561": "Right knee pain",
+    "R07.9": "Chest pain", "L30.9": "Skin inflammation", "J06.9": "Upper respiratory infection",
+    "Z00.00": "General health examination", "I25.10": "Coronary artery disease", "E03.9": "Underactive thyroid",
+    "M17.11": "Right knee arthritis", "R51.9": "Headache", "K59.00": "Constipation", "F32.9": "Depression",
+    "S93.401A": "Ankle sprain",
+}
 MS_DRG: tuple[str, ...] = (
     "261", "291", "871", "470", "292", "690", "194", "392", "193", "189", "603", "310", "683", "377", "329", "065",
 )

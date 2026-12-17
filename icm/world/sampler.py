@@ -33,14 +33,18 @@ def _person(rng: random.Random) -> str:
 def _party(rng: random.Random, kind: str) -> Party:
     name = _person(rng) if kind == "person" else rng.choice(ref.BUSINESSES)
     address, _ = _address(rng)
-    local = "".join(ch for ch in name.lower().replace(" ", ".") if ch.isalnum() or ch == ".")
-    # "Harrow & Pike" leaves two dots in a row, which no mail address may hold.
-    local = re.sub(r"\.{2,}", ".", local).strip(".")
     return Party(
         name=name, kind=kind, address=address,
         phone=f"({rng.choice(_AREA_CODES)}) 555-01{rng.randint(0, 99):02d}",
-        email=f"{local}@example.com",
+        email=_email(name),
     )
+
+
+def _email(name: str) -> str:
+    local = "".join(ch for ch in name.lower().replace(" ", ".") if ch.isalnum() or ch == ".")
+    # "Harrow & Pike" leaves two dots in a row, which no mail address may hold.
+    local = re.sub(r"\.{2,}", ".", local).strip(".")
+    return f"{local}@example.com"
 
 
 def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim:
@@ -112,7 +116,7 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
         line_items=items, date_filed=date_filed, decision_date=decision_date, attachments=attachments,
         prior_claims_12m=rng.randint(0, 2),
         # Drawn last, so adding a detail never changes the claims an existing config produces.
-        details=sample_details(rng, lob, date_of_loss, len(items), date_filed),
+        details=sample_details(rng, lob, date_of_loss, tuple(i.description for i in items), date_filed),
     )
     # After the details, for the same reason: optional documents add to a claim, never alter it.
     claim.attachments += sample_optional(rng, lob, peril.key)
@@ -190,17 +194,32 @@ def settle(claim: Claim) -> Claim:
 
 
 def _settle_health(claim: Claim, rng: random.Random) -> None:
-    """One service code per line item (a defect adds or replaces items), and a stay that starts on
-    the loss and ends on or before the day the claim was filed."""
-    d, codes = claim.details, claim.details["service_codes"].split(",")
-    codes = codes[:len(claim.line_items)]
-    codes += [rng.choice(medical.HCPCS)[0] for _ in range(len(claim.line_items) - len(codes))]
+    """One service code per line item, from the pool for that item (a defect adds, replaces or drops
+    items), and a stay that follows the peril, starts on the loss and ends on or before the day the
+    claim was filed."""
+    d, held = claim.details, claim.details["service_codes"].split(",")
+    codes = [held[n] if n < len(held) and held[n] in medical.CODES_FOR_ITEM[item.description]
+             else rng.choice(medical.CODES_FOR_ITEM[item.description])
+             for n, item in enumerate(claim.line_items)]
     d["service_codes"] = ",".join(codes)
     if "admission" in d:
-        stay = (date.fromisoformat(d["discharge"]) - date.fromisoformat(d["admission"])).days
         start = claim.loss.date_of_loss
-        end = start + timedelta(days=min(stay, max(0, (claim.date_filed - start).days)))
+        end = start + timedelta(days=min(health_stay(claim, rng), max(0, (claim.date_filed - start).days)))
         d["admission"], d["discharge"] = start.isoformat(), end.isoformat()
+
+
+_NIGHT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7}
+#: Perils whose patient goes home the day of the procedure.
+_SAME_DAY_PERILS = frozenset({"outpatient_surgery", "cosmetic_surgery"})
+
+
+def health_stay(claim: Claim, rng: random.Random) -> int:
+    """Nights in hospital: none for outpatient and cosmetic surgery, the nights the description states
+    for an inpatient admission, and a short drawn stay when it states none."""
+    if claim.loss.peril in _SAME_DAY_PERILS:
+        return 0
+    stated = re.search(r"\b(" + "|".join(_NIGHT_WORDS) + r") nights\b", claim.loss.description)
+    return _NIGHT_WORDS[stated.group(1)] if stated else rng.randint(1, 6)
 
 
 def is_contents(description: str) -> bool:
@@ -221,7 +240,7 @@ def sample_optional(rng: random.Random, lob: str, peril: str) -> list[Attachment
     return [Attachment(kind=kind, required=False) for kind, sent in drawn if sent and kind in allowed]
 
 
-def sample_details(rng: random.Random, lob: str, date_of_loss: date, n_items: int = 0,
+def sample_details(rng: random.Random, lob: str, date_of_loss: date, items: tuple[str, ...] = (),
                    date_filed: date | None = None) -> dict[str, str]:
     """Line-specific facts and the third parties behind each attachment (Layer B)."""
     make, models = rng.choice(ref.VEHICLE_MAKES)
@@ -254,13 +273,13 @@ def sample_details(rng: random.Random, lob: str, date_of_loss: date, n_items: in
         # Health-only draws, after every draw an older line makes, so no existing claim moves.
         details["rendering_npi"] = medical.npi(rng)
         details["diagnosis_codes"] = ",".join(rng.sample(medical.ICD10, k=rng.randint(1, 4)))
-        details["service_codes"] = ",".join(rng.choice(medical.HCPCS)[0] for _ in range(n_items))
+        details["service_codes"] = ",".join(rng.choice(medical.CODES_FOR_ITEM[i]) for i in items)
         if lob == "health_institutional":
             details["attending_npi"] = medical.npi(rng)
-            details["facility"] = rng.choice(ref.MEDICAL_PROVIDERS)
-            stay = rng.randint(0, 9)
-            discharge = date_of_loss + timedelta(days=min(stay, ((date_filed or date_of_loss) - date_of_loss).days))
-            details["admission"], details["discharge"] = date_of_loss.isoformat(), discharge.isoformat()
+            # The facility is the hospital that bills the stay, the provider on the itemised bill.
+            details["medical_provider"] = details["facility"] = rng.choice(ref.HOSPITALS)
+            # The stay follows the peril and its description; ``settle`` sets the discharge.
+            details["admission"] = details["discharge"] = date_of_loss.isoformat()
     return details
 
 

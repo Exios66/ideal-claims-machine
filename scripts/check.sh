@@ -112,10 +112,10 @@ done
 
 echo "== every subclass (six lines, two health forms, four CMS tables): deterministic, conform, covered, rendered"
 twice subclasses --config configs/subclasses.yaml --n-claims 240
-python - "$out/subclasses-pdf.yaml" <<'PY'  # the same lines, small: the coverage requirement is for the full set
+python - "$out/subclasses-pdf.yaml" <<'PY'  # the same lines, small: every line must still appear, no other axis is required
 import sys, yaml
 raw = yaml.safe_load(open("configs/subclasses.yaml"))
-raw.pop("require_coverage")
+raw["require_coverage"] = {"subclass": raw["require_coverage"]["subclass"]}
 open(sys.argv[1], "w").write(yaml.safe_dump(raw))
 PY
 twice subclasses-pdf --config "$out/subclasses-pdf.yaml" --n-claims 36 --renditions text,pdf

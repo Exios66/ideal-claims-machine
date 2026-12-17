@@ -25,6 +25,7 @@ from ..render.text import label_document, money
 from ..rng import substream
 from ..schema.labels import DocumentLabel
 from ..schema.world import Attachment, Claim
+from ..world import medical
 from ..world import reference as ref
 from ..world.sampler import _person, booked_on
 from . import attachments
@@ -516,35 +517,43 @@ def physician_report(claim: Claim, attachment: Attachment) -> Rendered:
     provider = det["medical_provider"]
     doctor = f"{_person(rng)}, MD"
     workers_comp = claim.lob == "workers_comp"
+    health = ref.LINES[claim.lob].claim_type == "health"
     span = max(0, (claim.date_filed - claim.loss.date_of_loss).days)
     seen = claim.loss.date_of_loss + timedelta(days=rng.randint(0, span))
-    diagnosis = (f"Strain of the {det['body_part']}" if workers_comp and "body_part" in det
-                 else DIAGNOSES.get(claim.loss.peril, "Soft-tissue injury"))
+    if health:  # the claim's first diagnosis code, in our own words
+        diagnosis = medical.ICD10_TEXT[det["diagnosis_codes"].split(",")[0]]
+    else:
+        diagnosis = (f"Strain of the {det['body_part']}" if workers_comp and "body_part" in det
+                     else DIAGNOSES.get(claim.loss.peril, "Soft-tissue injury"))
     off_until = seen + timedelta(days=rng.randint(3, 28))
     status = rng.choice((f"Off work until {off_until.isoformat()}", f"Modified duty until {off_until.isoformat()}",
                          "Released to full duty"))
     d = Doc("physician_report", "report", title="Physician's Report")
     d.issuer = provider
     d.line(provider, role="letterhead")
-    d.line("Department of Occupational and Emergency Medicine", role="letterhead_sub")
+    d.line("Department of Clinical Services" if health else "Department of Occupational and Emergency Medicine",
+           role="letterhead_sub")
     d.line("ATTENDING PHYSICIAN'S REPORT", role="title")
     d.blank()
     d.kv("Patient", claim.claimant.name)
-    d.kv("Date of Injury", F("date_of_loss", claim.loss.date_of_loss.isoformat()))
+    d.kv("Date of Service" if health else "Date of Injury", F("date_of_loss", claim.loss.date_of_loss.isoformat()))
     d.kv("Date Seen", seen.isoformat())
     if workers_comp:
         d.kv("Employer", F("insured_party", claim.insured.name))
     d.kv("Diagnosis", diagnosis, hint="wide")
-    d.kv("Work Status", status)
+    if not health:
+        d.kv("Work Status", status)
     d.kv("Next Visit", (seen + timedelta(days=rng.randint(7, 21))).isoformat())
     d.blank()
     d.kv("Attending Physician", doctor)
     d.line("This report states the physician's findings on the date seen.", role="note")
     d.entities = {"provider": provider, "physician": doctor, "patient": claim.claimant.name,
-                  "seen": seen.isoformat(), "diagnosis": diagnosis, "work_status": status}
+                  "seen": seen.isoformat(), "diagnosis": diagnosis} | ({} if health else {"work_status": status})
     values = _base_values(claim) | {
         "date_of_loss": claim.loss.date_of_loss.isoformat(),
-        "subject_matter": f"Physician's report on {claim.claimant.name}'s injury of {claim.loss.date_of_loss.isoformat()}.",
+        "subject_matter": (f"Physician's report on {claim.claimant.name}'s care on {claim.loss.date_of_loss.isoformat()}."
+                           if health else
+                           f"Physician's report on {claim.claimant.name}'s injury of {claim.loss.date_of_loss.isoformat()}."),
         "keywords": [provider, "Physician's Report", diagnosis],
     }
     if workers_comp:

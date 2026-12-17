@@ -1,5 +1,6 @@
 """Line-specific claim forms: the employer's first report of injury, the life claimant's
-statement and the two commercial health claims. All speak for the claim, so both state the seven core v4 fields.
+statement and the two commercial health claims. All state the seven core v4 fields, because all
+speak for the claim.
 
 Layouts are our own (spec section 6, mode 3): they follow the field set and order of the
 form families without copying any published form, its number or its wording.
@@ -163,13 +164,13 @@ def _health_claim(claim: Claim, doc_kind: str, title: str, institutional: bool) 
         d.kv("Diagnosis Codes", ", ".join(det["diagnosis_codes"].split(",")))
     d.section("Reason for the Claim:").blocks.append(line(F("damages_description", claim.loss.description)))
     d.blank()
-    lines = d.section("Revenue Lines:" if institutional else "Service Lines:", kind="table")
+    lines = d.section("Service Lines:", kind="table")
     when = claim.loss.date_of_loss.isoformat()
     for code, item in zip(codes, claim.line_items):
         lines.blocks.append(kv(f"{when}  {code}  {_SERVICE_TEXT[code]}", money(item.amount_cents), indent="  ", hint="money"))
     d.kv("Total Charge", F("claimed_amount", money(claim.claimed_cents)), hint="total")
     d.blank()
-    d.kv("Rendering Provider NPI", det["rendering_npi"])
+    d.kv("Billing Provider NPI" if institutional else "Rendering Provider NPI", det["rendering_npi"])
     d.blank()
     documents = _submitted(d, claim)
     d.blank()

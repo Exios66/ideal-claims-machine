@@ -128,3 +128,84 @@ def test_health_files_render_to_pdf(lob, tmp_path):
     assert pdfs
     for p in pdfs:
         assert len(pypdf.PdfReader(str(p)).pages) >= 1
+
+
+# --- one story across the claim form, the bill and the physician's report ---------------------------------
+
+def _health_gen(lob: str, n: int = 60, seed: int = 5):
+    cfg = GenConfig(n_claims=n, seed=seed, lob_weights={lob: 1.0}, defect_rate=0.0)
+    return [generate_claim(cfg, i) for i in range(n)]
+
+
+def test_institutional_facility_is_the_bills_provider():
+    for gen in _health_gen("health_institutional"):
+        d = gen.claim.details
+        assert d["facility"] == d["medical_provider"] and d["facility"] in ref.HOSPITALS
+        form = next(x for x in gen.documents if x.group_role == "claim_form")
+        assert d["facility"] in form.doc_text
+        for doc in gen.documents:
+            if doc.doc_kind == "medical_bill":
+                assert d["facility"] in doc.doc_text
+
+
+def test_same_day_surgery_stays_are_zero_days():
+    seen = set()
+    for i in range(200):
+        claim = _claim("health_institutional", i)
+        if claim.loss.peril == "outpatient_surgery":
+            assert claim.details["admission"] == claim.details["discharge"]
+            seen.add("outpatient_surgery")
+        if "excluded_peril" in defects.applicable(claim):
+            defects.inject(claim, "excluded_peril", random.Random(i))
+            if claim.loss.peril == "cosmetic_surgery":
+                assert claim.details["admission"] == claim.details["discharge"]
+                seen.add("cosmetic_surgery")
+    assert seen == {"outpatient_surgery", "cosmetic_surgery"}
+
+
+def test_inpatient_stays_match_the_nights_the_description_states():
+    words = {"four": 4, "five": 5}
+    checked = 0
+    for i in range(200):
+        claim = _claim("health_institutional", i)
+        if claim.loss.peril != "inpatient_admission":
+            continue
+        d, loss = claim.details, claim.loss
+        nights = next(n for w, n in words.items() if f"{w} nights" in loss.description)
+        stay = (date.fromisoformat(d["discharge"]) - date.fromisoformat(d["admission"])).days
+        assert stay == min(nights, (claim.date_filed - loss.date_of_loss).days), loss.description
+        checked += 1
+    assert checked > 10
+
+
+def _item_pool_ok(claim) -> bool:
+    codes = claim.details["service_codes"].split(",")
+    return len(codes) == len(claim.line_items) and all(
+        c in medical.CODES_FOR_ITEM[i.description] for c, i in zip(codes, claim.line_items))
+
+
+@pytest.mark.parametrize("lob", HEALTH)
+def test_every_service_code_belongs_to_its_items_pool_before_and_after_every_defect(lob):
+    assert {c for pool in medical.CODES_FOR_ITEM.values() for c in pool} <= {c for c, _ in medical.HCPCS}
+    for i in range(60):
+        assert _item_pool_ok(_claim(lob, i)), i
+        for kind in defects.applicable(_claim(lob, i)):
+            claim = _claim(lob, i)
+            defects.inject(claim, kind, random.Random(f"{i}|{kind}"))
+            assert _item_pool_ok(claim), (i, kind)
+
+
+@pytest.mark.parametrize("lob", HEALTH)
+def test_a_health_physicians_report_states_the_claims_diagnosis_and_no_injury(lob):
+    found = 0
+    for gen in _health_gen(lob, n=120, seed=9):
+        for doc in gen.documents:
+            if doc.doc_kind != "physician_report":
+                continue
+            first = gen.claim.details["diagnosis_codes"].split(",")[0]
+            assert f"Diagnosis: {medical.ICD10_TEXT[first]}" in doc.doc_text
+            assert "Date of Service" in doc.doc_text
+            for banned in ("Injury", "Occupational", "Work Status", "Off work", "duty", "Soft-tissue"):
+                assert banned not in doc.doc_text, banned
+            found += 1
+    assert found > 5

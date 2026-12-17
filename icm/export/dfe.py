@@ -24,7 +24,8 @@ from ..schema import contract
 from ..schema.labels import DocumentLabel
 
 #: Roles the carrier writes; ``claim_form`` is the parent and ``cover_letter`` the claimant's letter.
-CARRIER_ROLES = tuple(r for r in contract.CLAIM_LEVEL_ROLES if r != "claim_form")
+#: ``claim_record`` is a CMS row's one document, not something a carrier writes about a claim.
+CARRIER_ROLES = tuple(r for r in contract.CLAIM_LEVEL_ROLES if r not in ("claim_form", "claim_record"))
 
 
 def _renderings(fact: spec.FactSpec, value: Any) -> list[str]:
