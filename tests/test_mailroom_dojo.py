@@ -95,8 +95,10 @@ def test_core_fields_are_core_v4():
 
 
 #: Every line the generator builds, so the checks cover every claim form and attachment.
-# Pinned to the six lines built before stack 21; Tasks 2 and 5 widen it.
-ALL_LINES = {line: 1.0 for line in ("auto", "property", "liability", "workers_comp", "life", "travel")}
+# The eight claim-file lines; the Medicare lines join in Task 3 and Task 5 restores the derivation
+# from SUBCLASS_BY_LINE.
+ALL_LINES = {line: 1.0 for line in ("auto", "property", "liability", "workers_comp", "life", "travel",
+                                    "health_professional", "health_institutional")}
 
 
 def _documents(n_claims: int = 150, seed: int = 5):

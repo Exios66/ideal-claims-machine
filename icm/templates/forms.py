@@ -1,5 +1,5 @@
-"""Line-specific claim forms: the employer's first report of injury and the life claimant's
-statement. Both speak for the claim, so both state the seven core v4 fields.
+"""Line-specific claim forms: the employer's first report of injury, the life claimant's
+statement and the two commercial health claims. All speak for the claim, so both state the seven core v4 fields.
 
 Layouts are our own (spec section 6, mode 3): they follow the field set and order of the
 form families without copying any published form, its number or its wording.
@@ -11,6 +11,7 @@ from ..render.layout import Doc, F, bullet, kv, line
 from ..render.text import _common_values, label_document, money
 from ..schema.labels import DocumentLabel
 from ..schema.world import Claim
+from ..world import medical
 from ..world import reference as ref
 
 
@@ -122,3 +123,75 @@ def claimant_statement(claim: Claim) -> tuple[Doc, DocumentLabel]:
         "keywords": [line_.title, peril.label, claim.policy.carrier, "Claimant's Statement", claim.claim_number],
     }
     return d, label_document(d, claim, "claim_form", values)
+
+
+_SERVICE_TEXT = dict(medical.HCPCS)
+
+
+def _health_claim(claim: Claim, doc_kind: str, title: str, institutional: bool) -> tuple[Doc, DocumentLabel]:
+    """The commercial health claim, professional or institutional: the member's plan, the stay (when
+    there is one), the diagnoses, one service line per charge, and the provider who rendered them."""
+    line_ = ref.LINES[claim.lob]
+    peril = line_.peril(claim.loss.peril)
+    det = claim.details
+    patient = claim.insured
+    codes = det["service_codes"].split(",")
+    d = Doc(doc_kind, "form", title=title)
+    d.line(F("insurer", claim.policy.carrier), role="letterhead")
+    d.line(title, role="title")
+    d.blank()
+    d.kv("Plan", line_.title)
+    d.kv("Member ID", F("policy_number", claim.policy.number))
+    d.kv("Claim Number", F("claim_number", claim.claim_number))
+    d.kv("Patient", F("insured_party", patient.name))
+    d.kv("Patient Address", patient.address, hint="wide")
+    d.kv("Patient Phone", patient.phone)
+    d.kv("Date of First Service" if not institutional else "Date of Admission",
+         F("date_of_loss", claim.loss.date_of_loss.isoformat()))
+    d.blank()
+    if institutional:
+        d.kv("Facility", det["facility"])
+        d.kv("Date of Discharge", det["discharge"])
+        d.kv("Attending Provider NPI", det["attending_npi"])
+        d.kv("Type of Stay", peril.label)
+        diagnoses = det["diagnosis_codes"].split(",")
+        d.kv("Principal Diagnosis", diagnoses[0])
+        if diagnoses[1:]:
+            d.kv("Other Diagnoses", ", ".join(diagnoses[1:]))
+    else:
+        d.kv("Type of Service", peril.label)
+        d.kv("Diagnosis Codes", ", ".join(det["diagnosis_codes"].split(",")))
+    d.section("Reason for the Claim:").blocks.append(line(F("damages_description", claim.loss.description)))
+    d.blank()
+    lines = d.section("Revenue Lines:" if institutional else "Service Lines:", kind="table")
+    when = claim.loss.date_of_loss.isoformat()
+    for code, item in zip(codes, claim.line_items):
+        lines.blocks.append(kv(f"{when}  {code}  {_SERVICE_TEXT[code]}", money(item.amount_cents), indent="  ", hint="money"))
+    d.kv("Total Charge", F("claimed_amount", money(claim.claimed_cents)), hint="total")
+    d.blank()
+    d.kv("Rendering Provider NPI", det["rendering_npi"])
+    d.blank()
+    documents = _submitted(d, claim)
+    d.blank()
+    d.line("The member certifies that these services were received and that this claim is true and complete.", role="note")
+    d.kv("Date Signed", F("date_filed", claim.date_filed.isoformat()))
+
+    values = _common_values(claim) | {
+        "date_filed": claim.date_filed.isoformat(),
+        "damages_description": claim.loss.description,
+        "supporting_documents": documents,
+        "intent": "claim_filing",
+        "subject_matter": f"Health claim for {peril.label.lower()} services under member ID {claim.policy.number}.",
+        "keywords": [line_.title, peril.label, claim.policy.carrier, title, claim.claim_number],
+    }
+    return d, label_document(d, claim, "claim_form", values)
+
+
+def health_professional_claim(claim: Claim) -> tuple[Doc, DocumentLabel]:
+    """Commercial health: a physician's or other professional's services, billed per service line."""
+    return _health_claim(claim, "health_professional_claim", "Professional Health Claim", institutional=False)
+
+
+def health_institutional_claim(claim: Claim) -> tuple[Doc, DocumentLabel]:
+    """Commercial health: a facility's stay or surgery, billed per revenue line."""
+    return _health_claim(claim, "health_institutional_claim", "Institutional Health Claim", institutional=True)

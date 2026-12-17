@@ -10,6 +10,7 @@ import re
 from datetime import date, timedelta
 
 from ..schema.world import Attachment, Claim, Coverage, LineItem, Loss, Party, Policy
+from . import medical
 from . import reference as ref
 
 #: Claim serials are six digits from a bijection of the index, so at most this many claims per run.
@@ -107,7 +108,7 @@ def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim
         line_items=items, date_filed=date_filed, decision_date=decision_date, attachments=attachments,
         prior_claims_12m=rng.randint(0, 2),
         # Drawn last, so adding a detail never changes the claims an existing config produces.
-        details=sample_details(rng, lob, date_of_loss),
+        details=sample_details(rng, lob, date_of_loss, len(items), date_filed),
     )
     # After the details, for the same reason: optional documents add to a claim, never alter it.
     claim.attachments += sample_optional(rng, lob, peril.key)
@@ -168,6 +169,8 @@ def settle(claim: Claim) -> Claim:
             lead = next((n for phrase, n in _STATED_LEAD if phrase in loss.description), rng.randint(1, 10))
             departure = loss.date_of_loss + timedelta(days=lead)
         d["departure"], d["return"] = departure.isoformat(), (departure + timedelta(days=length)).isoformat()
+    if claim.lob in ("health_professional", "health_institutional"):
+        _settle_health(claim, rng)
     number = loss.authority_report_number
     if number and number.split("-")[1] != str(loss.date_of_loss.year):
         prefix, _, serial = number.split("-")
@@ -178,6 +181,20 @@ def settle(claim: Claim) -> Claim:
     if not any(is_contents(i.description) for i in claim.line_items):
         claim.attachments = [a for a in claim.attachments if a.required or a.kind != "contents_inventory"]
     return claim
+
+
+def _settle_health(claim: Claim, rng: random.Random) -> None:
+    """One service code per line item (a defect adds or replaces items), and a stay that starts on
+    the loss and ends on or before the day the claim was filed."""
+    d, codes = claim.details, claim.details["service_codes"].split(",")
+    codes = codes[:len(claim.line_items)]
+    codes += [rng.choice(medical.HCPCS)[0] for _ in range(len(claim.line_items) - len(codes))]
+    d["service_codes"] = ",".join(codes)
+    if "admission" in d:
+        stay = (date.fromisoformat(d["discharge"]) - date.fromisoformat(d["admission"])).days
+        start = claim.loss.date_of_loss
+        end = start + timedelta(days=min(stay, max(0, (claim.date_filed - start).days)))
+        d["admission"], d["discharge"] = start.isoformat(), end.isoformat()
 
 
 def is_contents(description: str) -> bool:
@@ -198,7 +215,8 @@ def sample_optional(rng: random.Random, lob: str, peril: str) -> list[Attachment
     return [Attachment(kind=kind, required=False) for kind, sent in drawn if sent and kind in allowed]
 
 
-def sample_details(rng: random.Random, lob: str, date_of_loss: date) -> dict[str, str]:
+def sample_details(rng: random.Random, lob: str, date_of_loss: date, n_items: int = 0,
+                   date_filed: date | None = None) -> dict[str, str]:
     """Line-specific facts and the third parties behind each attachment (Layer B)."""
     make, models = rng.choice(ref.VEHICLE_MAKES)
     city, _, _ = rng.choice(ref.CITIES)
@@ -226,6 +244,17 @@ def sample_details(rng: random.Random, lob: str, date_of_loss: date) -> dict[str
     elif lob == "travel":
         details["departure"] = (date_of_loss + timedelta(days=rng.randint(0, 3))).isoformat()
         details["return"] = (date_of_loss + timedelta(days=rng.randint(5, 14))).isoformat()
+    elif lob in ("health_professional", "health_institutional"):
+        # Health-only draws, after every draw an older line makes, so no existing claim moves.
+        details["rendering_npi"] = medical.npi(rng)
+        details["diagnosis_codes"] = ",".join(rng.sample(medical.ICD10, k=rng.randint(1, 4)))
+        details["service_codes"] = ",".join(rng.choice(medical.HCPCS)[0] for _ in range(n_items))
+        if lob == "health_institutional":
+            details["attending_npi"] = medical.npi(rng)
+            details["facility"] = rng.choice(ref.MEDICAL_PROVIDERS)
+            stay = rng.randint(0, 9)
+            discharge = date_of_loss + timedelta(days=min(stay, ((date_filed or date_of_loss) - date_of_loss).days))
+            details["admission"], details["discharge"] = date_of_loss.isoformat(), discharge.isoformat()
     return details
 
 

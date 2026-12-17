@@ -25,6 +25,8 @@ ADJUSTER_REPORT_RATE = 0.6
 CLAIM_FORMS = {
     "workers_comp": forms.first_report_of_injury,
     "life": forms.claimant_statement,
+    "health_professional": forms.health_professional_claim,
+    "health_institutional": forms.health_institutional_claim,
 }
 
 Rendered = tuple[Doc, DocumentLabel]
