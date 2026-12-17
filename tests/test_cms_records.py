@@ -251,3 +251,20 @@ def test_a_medicare_only_config_with_the_other_bin_has_claim_notes_on_claim_file
     assert all(r["gt_fields"]["insurer"] != "CMS Medicare" and r["gt_fields"]["intent"] == "claim_filing"
                for r in notes)
     assert audit(tmp_path) == []
+
+
+def test_cms_matters_are_assigned_to_sets_like_any_claim_matter(tmp_path):
+    from icm import splits
+
+    cfg = GenConfig(n_claims=60, seed=13, foreign_document_rate=0.5,
+                    lob_weights={"auto": 1, **{k: 1 for k in CMS}},
+                    splits=splits.SplitConfig(split_id="icm-cms",
+                                              sets={"dev": 0.3, "calibration": 0.35, "heldout": 0.35}))
+    write_dataset(cfg, tmp_path)
+    cms_ids = {r["document_id"]: r for r in _rows(tmp_path, "ground_truth.jsonl") if r["group_role"] == "claim_record"}
+    assert {r["expected_subclass"] for r in cms_ids.values()} == set(CMS.values())
+    assigned = {r["id"]: r["set"] for r in _rows(tmp_path / "splits" / "icm-cms", "assignments.jsonl")}
+    assert set(cms_ids) <= set(assigned)
+    assert {assigned[i] for i in cms_ids} <= {"dev", "calibration", "heldout"}
+    assert len({assigned[i] for i in cms_ids}) >= 2
+    assert audit(tmp_path) == []
