@@ -159,10 +159,11 @@ def _edit_first_truth_row(root: Path, edit, where=lambda row: True) -> None:
 
 
 def test_claim_level_documents_carry_the_core_v4_fields(cfg, tmp_path):
+    # The six lines plus a Medicare line, so claim_record documents are in the set.
+    cfg = GenConfig.model_validate({**cfg.model_dump(), "lob_weights": {**cfg.lob_weights, "medicare_carrier": 1.0}})
     write_dataset(cfg, tmp_path)
     rows = [json.loads(line) for line in (tmp_path / "ground_truth.jsonl").read_text().splitlines()]
-    # claim_record is the Medicare line's role; its generation lands in a later task.
-    assert set(contract.CLAIM_LEVEL_ROLES) - {"claim_record"} <= {r["group_role"] for r in rows}
+    assert set(contract.CLAIM_LEVEL_ROLES) <= {r["group_role"] for r in rows}
     for row in rows:
         if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
             presence = json.loads(row["gt_fields"]["gt_presence"])

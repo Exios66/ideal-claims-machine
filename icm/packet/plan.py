@@ -14,7 +14,8 @@ from ..render.layout import Doc
 from ..rules.engine import Decision
 from ..schema.labels import DocumentLabel
 from ..schema.world import Claim
-from ..templates import core, correspondence, forms, library, reports
+from ..templates import cms, core, correspondence, forms, library, reports
+from ..world import reference as ref
 
 #: Chance that a claimant sends a cover letter with the claim.
 COVER_LETTER_RATE = 0.5
@@ -38,6 +39,8 @@ def reached_amount_review(decision: Decision) -> bool:
 
 
 def plan_claim_file(claim: Claim, decision: Decision, rng: random.Random) -> list[Rendered]:
+    if ref.LINES[claim.lob].cms_table:  # a Medicare claim's file is its one record, whatever the draws
+        return [cms.record(claim)]
     # Every draw is made up front, in a fixed order, so whether one document is present never
     # shifts the draw that decides another.
     cover = rng.random() < COVER_LETTER_RATE

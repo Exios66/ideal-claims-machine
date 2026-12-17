@@ -25,6 +25,7 @@ from ..noise.text import REVIEW_CAUSE
 from ..scenarios import file_defects
 from ..schema import contract
 from ..schema.labels import DocumentLabel
+from ..world import reference as ref
 from . import dfe
 
 #: The class every claim-file document is routed as.
@@ -269,6 +270,8 @@ def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, di
     claim, decision = gen.claim, gen.decision
     matter = matter_of(cfg, claim.index)
     out_rows = []
+    if ref.LINES[claim.lob].cms_table:  # a Medicare matter is one record: it ships in no package
+        return out_rows
     for kind in cfg.bundles:
         picked = bundles.members(kind, gen.documents)
         docs = [gen.documents[i] for i in picked]

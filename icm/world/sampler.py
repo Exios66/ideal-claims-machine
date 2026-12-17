@@ -45,6 +45,10 @@ def _party(rng: random.Random, kind: str) -> Party:
 
 def sample_claim(rng: random.Random, index: int, lob: str, as_of: date) -> Claim:
     line = ref.LINES[lob]
+    if line.cms_table:  # a Medicare claim is one CMS record: its own sampler, dates in 2008-2009
+        from .cms import sample_cms_claim
+
+        return sample_cms_claim(rng, index, line)
     carrier, claim_pattern, policy_pattern = rng.choice(ref.CARRIERS)
 
     # Dates: loss inside the policy period, reported promptly, all in the past.
@@ -151,6 +155,8 @@ def settle(claim: Claim) -> Claim:
     names, travel dates in the right order around the loss, a hire date before the injury, the
     loss's year in its report number, and a contents inventory only for lost contents. Draws come
     from the claim's own number, never its stream, so nothing else in the claim moves."""
+    if ref.LINES[claim.lob].cms_table:  # a CMS record's facts were sampled consistent: nothing to settle
+        return claim
     d, loss = claim.details, claim.loss
     rng = random.Random(f"settle|{claim.claim_number}|{claim.index}")
     city = _city_of(loss.location or "") or _city_of(claim.insured.address)

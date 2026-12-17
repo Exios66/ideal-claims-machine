@@ -14,6 +14,7 @@ from .rules.rederive import rederive
 from .scenarios import defects
 from .schema.labels import DocumentLabel
 from .schema.world import Claim, Defect
+from .world import reference as ref
 from .world.sampler import sample_claim
 
 
@@ -46,9 +47,13 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
     lobs = sorted(cfg.lob_weights)
     lob = plan.choices(lobs, weights=[cfg.lob_weights[k] for k in lobs])[0]
     claim = sample_claim(substream(cfg.seed, "claim", index), index, lob, cfg.as_of_date)
+    is_cms = bool(ref.LINES[lob].cms_table)
 
     defect = None
-    if plan.random() < cfg.defect_rate:
+    # The draw is made on every claim; a Medicare record is acted on by no defect, so the claims after
+    # it on the plan stream (and in the run) are the ones they would be without it.
+    drew_defect = plan.random() < cfg.defect_rate
+    if drew_defect and not is_cms:
         kinds = _selectable(cfg, claim)
         # A claim no selected defect applies to (a below-deductible defect on a zero-deductible
         # policy) is redrawn, so the configured defect rate is met rather than silently missed.
@@ -78,7 +83,7 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
     rendered = plan_claim_file(claim, decision, substream(cfg.seed, "packet", index))
     documents, content = [], []
     for position, (doc, label) in enumerate(rendered):
-        if cfg.content_noise_rate:
+        if cfg.content_noise_rate and not is_cms:
             from .noise import content as content_noise
 
             label, record = content_noise.apply(doc, label, substream(cfg.seed, "content-noise", index, position),
@@ -90,7 +95,7 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
     layouts = [doc for doc, _ in rendered]
     flags: list[dict] = [{} for _ in documents]
     file_defect = None
-    if cfg.file_defect_rate:
+    if cfg.file_defect_rate and not is_cms:
         from .scenarios import file_defects
 
         layouts, documents, content, flags, file_defect = file_defects.apply(

@@ -157,6 +157,8 @@ MIN_DEDUCTIBLE_CENTS = 2000
 
 def applicable(claim: Claim) -> list[str]:
     """Defect kinds that can be applied to this claim."""
+    if ref.LINES[claim.lob].cms_table:  # a Medicare record is always approved: no defect applies
+        return []
     kinds = list(REGISTRY)
     if claim.policy.coverage.deductible_cents < MIN_DEDUCTIBLE_CENTS:
         kinds.remove("below_deductible")

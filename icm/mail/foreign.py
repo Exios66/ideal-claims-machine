@@ -46,6 +46,8 @@ def foreign_for(cfg: Any, index: int, claim_matter: str, roles: list[str]) -> Ma
     rng = substream(cfg.seed, "foreign", index)
     if rng.random() >= cfg.foreign_document_rate:
         return None
+    if "claim_form" not in roles:  # a Medicare record is a matter of one document: nothing to arrive beside.
+        return None  # The draw above was made; the stream is this claim's own, so no other claim moves.
     kinds = sorted(KINDS)
     kind = rng.choices(kinds, weights=[KINDS[k] for k in kinds])[0]
     form = roles.index("claim_form") + 1
