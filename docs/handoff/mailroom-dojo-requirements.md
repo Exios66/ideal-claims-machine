@@ -238,6 +238,23 @@ The asks:
 2. Calibrate the correspondence specialist's thresholds per subclass on the `calibration` set,
    and report the `heldout` set separately, including the held-out-only forwarded layout.
 
+### 12. Handwritten correspondence as a stratum of its own
+
+The corpus has no handwritten correspondence. The correspondence stream writes about a fifth of
+letters, demands, memos and notes by hand (lined-paper letters and demands, memo-pad replies,
+notecards), each in one of four hands; one hand is drawn only for held-out matters. The text is
+the same characters as a typed page would hold, so on born-digital renditions the labels are
+those of typed mail; on scanned grades OCR reads the hand and the labels follow what it read, and
+an unreadable page is routed to review. The ground truth fed back scores 1.0 on dojo's profile for
+handwritten documents too.
+
+The asks:
+
+1. Report correspondence metrics split by `expectations.handwritten`, and by the held-out-only
+   hand, so a drop on handwriting is visible rather than averaged away.
+2. Treat a handwritten demand as correspondence (subclass `demand`), however informal: it is a
+   must-not-be-other case for the `other` bin's last-resort rule (item 10).
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the

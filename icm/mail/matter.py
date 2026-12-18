@@ -21,6 +21,8 @@ class MailDocument:
     #: classifier is to send it to ``other`` by mistake, and what triage of the ``other`` bin
     #: must do with it (``triage_action``, ``reclaim_class``).
     expect: dict[str, Any] = field(default_factory=dict)
+    #: How the page was written and received when it is handwritten (``icm.noise.fill``), or None.
+    fill: dict[str, Any] | None = None
 
 
 @dataclass

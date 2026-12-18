@@ -67,6 +67,9 @@ class CorrespondenceMailConfig(BaseModel):
     n_matters: int = Field(default=0, ge=0, le=MAX_CLAIMS)
     #: Relative share of each scenario; a scenario left out is never drawn.
     scenario_weights: dict[str, float] = dict(DEFAULT_CORRESPONDENCE_SCENARIOS)
+    #: Share of letters, demands, memos and notes (``other``) written by hand
+    #: (``icm.mail.handwritten``). The hand shows in the PDF and page images.
+    handwritten_rate: float = Field(default=0.2, ge=0.0, le=1.0)
 
     @field_validator("scenario_weights")
     @classmethod

@@ -523,6 +523,7 @@ def generate_correspondence(cfg) -> Iterator[MailMatter]:
     """The correspondence stream's matters: each a scenario's thread. Matter ``i`` depends only
     on the config and ``i``."""
     from .. import splits
+    from . import handwritten
 
     cc = cfg.correspondence_mail
     names = sorted(cc.scenario_weights)
@@ -534,10 +535,21 @@ def generate_correspondence(cfg) -> Iterator[MailMatter]:
         t = _thread(substream(cfg.seed, "correspondence-thread", index), start, heldout)
         mid = matter_id(cfg.seed, index)
         docs = []
-        for subclass in SCENARIOS[scenario]:
-            layout, values = TEMPLATES[subclass](t, scenario)
+        for position, subclass in enumerate(SCENARIOS[scenario]):
+            # Whether it is handwritten comes from a stream of its own, so the typed thread is
+            # the same document for document when handwriting is off.
+            hand_rng = substream(cfg.seed, "correspondence-hand", index, position)
+            plan = None
+            if subclass in handwritten.TEMPLATES and hand_rng.random() < cc.handwritten_rate:
+                layout, values, plan = handwritten.write(t, scenario, subclass, None, hand_rng)
+            else:
+                layout, values = TEMPLATES[subclass](t, scenario)
             variant = values.pop("_variant", subclass)
+            if plan is not None:
+                plan = handwritten.stamped(plan, date.fromisoformat(values["communication_date"]), hand_rng)
             label = label_with_spec(layout, CORRESPONDENCE, mid, subclass, values)
-            docs.append(MailDocument(layout, label, CORRESPONDENCE.key, subclass,
-                                     {"scenario": scenario, "variant": variant}))
+            expect = {"scenario": scenario, "variant": variant, "handwritten": plan is not None}
+            if plan is not None:
+                expect |= {"hand": plan["hand"]["font"], "paper": plan["paper"]}
+            docs.append(MailDocument(layout, label, CORRESPONDENCE.key, subclass, expect, plan))
         yield MailMatter("correspondence", index, mid, t.start, docs)
