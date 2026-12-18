@@ -1,0 +1,262 @@
+"""Determinism, the mailroom contract, and the audit catching what it should."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from icm.audit.contract import audit
+from icm.cli import main
+from icm.config import GenConfig, load_config
+from icm.export.mailroom import decode_gt_fields, write_dataset
+from icm import generate as generate_mod
+from icm.generate import generate_claim
+from icm.schema import contract
+from icm.schema.extraction import ClaimExtraction
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest(directory: Path) -> dict[str, str]:
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.iterdir())}
+
+
+def rows(directory: Path, name: str) -> list[dict]:
+    return [json.loads(line) for line in (directory / name).read_text().splitlines()]
+
+
+def test_same_config_same_bytes(cfg, tmp_path):
+    write_dataset(cfg, tmp_path / "a")
+    write_dataset(cfg, tmp_path / "b")
+    assert digest(tmp_path / "a") == digest(tmp_path / "b")
+
+
+def test_a_claim_does_not_depend_on_run_size(cfg):
+    bigger = GenConfig.model_validate({**cfg.model_dump(), "n_claims": 5000})
+    for index in (0, 17, 89):
+        a, b = generate_claim(cfg, index), generate_claim(bigger, index)
+        assert a.claim == b.claim and [d.doc_text for d in a.documents] == [d.doc_text for d in b.documents]
+
+
+def test_different_seed_different_claims(cfg):
+    other = GenConfig.model_validate({**cfg.model_dump(), "seed": cfg.seed + 1})
+    assert generate_claim(cfg, 0).claim != generate_claim(other, 0).claim
+
+
+def test_dataset_conforms_to_the_mailroom_contract(cfg, tmp_path):
+    manifest = write_dataset(cfg, tmp_path)
+    assert audit(tmp_path) == []
+    truth = rows(tmp_path, "ground_truth.jsonl")
+    assert len(truth) == 2 * cfg.n_claims == manifest["files"]["default.jsonl"]["rows"]
+    seen = {"determination": set(), "intent": set(), "claim_type": set()}
+    for row in truth:
+        native = decode_gt_fields(row["gt_fields"])
+        extraction = ClaimExtraction.model_validate(native)
+        presence = json.loads(row["gt_fields"]["gt_presence"])
+        if row["group_role"] == "claim_form":
+            # a notice of loss states no determination, so it is labelled with none
+            assert extraction.coverage_determination is None
+            assert presence["coverage_determination"] == "schema_documented_absence"
+        else:
+            seen["determination"].add(extraction.coverage_determination)
+        seen["intent"].add(extraction.intent)
+        seen["claim_type"].add(extraction.claim_type)
+        assert set(presence) == set(contract.FIELD_TYPES)
+    assert seen["determination"] == set(contract.DETERMINATIONS)
+    assert seen["intent"] == {"claim_filing", "coverage_determination"}
+    assert seen["claim_type"] == {"auto", "property", "liability"}
+
+
+def test_spans_point_at_the_printed_value(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    text = {r["filename"]: r["doc_text"] for r in rows(tmp_path, "default.jsonl")}
+    checked = 0
+    for ext in rows(tmp_path, "extended.jsonl"):
+        for label in ext["fields"].values():
+            assert len(label["spans"]) == len(label["as_printed"])
+            for (start, end), printed in zip(label["spans"], label["as_printed"]):
+                assert text[ext["filename"]][start:end] == printed
+                checked += 1
+    assert checked > 10 * cfg.n_claims
+
+
+def test_audit_catches_a_label_that_left_the_page(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    path = tmp_path / "ground_truth.jsonl"
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    row["gt_fields"]["claim_number"] = "NOT-ON-THE-PAGE"
+    row["gt_fields"]["coverage_determination"] = "maybe"
+    path.write_text("\n".join([json.dumps(row), *lines[1:]]) + "\n")
+    findings = "\n".join(audit(tmp_path))
+    assert "claim_number value 'NOT-ON-THE-PAGE' is not in the text verbatim" in findings
+    assert "break the extraction schema" in findings
+    assert "sha256 differs from the manifest" in findings
+
+
+def test_cli_smoke(tmp_path, capsys):
+    out = tmp_path / "smoke"
+    assert main(["generate", "--config", str(ROOT / "configs/smoke.yaml"), "--out", str(out)]) == 0
+    assert main(["audit", str(out)]) == 0
+    assert "0 finding(s)" in capsys.readouterr().out
+    assert load_config(ROOT / "configs/smoke.yaml").n_claims == len(rows(out, "claims.jsonl"))
+
+
+def _edit_rows(root: Path, name: str, edit) -> None:
+    path = root / name
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    edit(lines)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in lines))
+
+
+def test_audit_catches_a_repeated_input_document(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    _edit_rows(tmp_path, "default.jsonl", lambda rows: rows.append(dict(rows[0])))
+    assert "default.jsonl repeats a filename" in audit(tmp_path)
+
+
+def test_audit_reports_bad_values_instead_of_crashing(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["gt_fields"]["claimed_amount"] = "not-money"
+        rows[1]["gt_fields"]["supporting_documents"] = json.dumps([7])
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    findings = audit(tmp_path)
+    assert any("'not-money' is not an amount" in f for f in findings)
+    assert any("supporting_documents entry 7 is not text" in f for f in findings)
+
+
+def test_audit_checks_the_payable_amount(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def overpay(rows):
+        rows[0]["decision"]["payable_cents"] += 100
+
+    _edit_rows(tmp_path, "claims.jsonl", overpay)
+    assert any("stored decision does not match re-derivation" in f for f in audit(tmp_path))
+
+
+@pytest.mark.parametrize("weights", [
+    {"lob_weights": {"auto": -1.0, "property": 2.0}},
+    {"lob_weights": {"auto": float("inf")}},
+    {"lob_weights": {"auto": float("nan")}},
+    {"lob_weights": {"auto": 1e308, "property": 1e308}},
+    {"defect_weights": {"late_notice": -1.0}},
+    {"defect_weights": {"late_notice": float("nan")}},
+    {"defect_weights": {"late_notice": float("inf")}},
+    {"defect_weights": {"over_limit": 0.0}},
+    {"n_claims": 900_001},
+])
+def test_config_rejects_weights_random_choices_would_mishandle(weights):
+    with pytest.raises(ValueError):
+        GenConfig.model_validate(weights)
+
+
+def test_zero_weights_still_leave_choices_out():
+    GenConfig.model_validate({"lob_weights": {"auto": 0.0, "property": 1.0},
+                              "defect_weights": {"late_notice": 0.0, "over_limit": 1.0}})
+
+
+def test_a_selected_defect_is_never_silently_skipped():
+    cfg = GenConfig(n_claims=60, seed=3, defect_rate=1.0, lob_weights={"liability": 1.0},
+                    defect_weights={"below_deductible": 1.0})
+    for index in range(cfg.n_claims):
+        gen = generate_claim(cfg, index)
+        assert gen.defect is not None and gen.defect.kind == "below_deductible"
+
+
+def test_checklist_entries_are_printed_in_the_letter(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    truth = {r["filename"]: r for r in rows(tmp_path, "ground_truth.jsonl")}
+    for row in rows(tmp_path, "default.jsonl"):
+        checklist = decode_gt_fields(truth[row["filename"]]["gt_fields"])["claim_checklist"]
+        for entry in checklist:
+            assert entry in row["doc_text"], (row["filename"], entry)
+
+
+def test_the_last_redraw_is_kept_when_it_is_eligible(monkeypatch):
+    calls = {"n": 0}
+    real = generate_mod._selectable
+
+    def selectable(cfg, claim):
+        calls["n"] += 1
+        if calls["n"] <= generate_mod.MAX_REDRAWS:
+            return []
+        return real(cfg, claim)
+
+    monkeypatch.setattr(generate_mod, "_selectable", selectable)
+    gen = generate_claim(GenConfig(n_claims=1, seed=1, defect_rate=1.0), 0)
+    assert calls["n"] == generate_mod.MAX_REDRAWS + 1
+    assert gen.defect is not None
+
+
+def test_redraws_still_fail_when_nothing_eligible_is_drawn(monkeypatch):
+    monkeypatch.setattr(generate_mod, "_selectable", lambda cfg, claim: [])
+    with pytest.raises(ValueError, match="none of the selected defect kinds"):
+        generate_claim(GenConfig(n_claims=1, seed=1, defect_rate=1.0), 0)
+
+
+def test_audit_reports_labels_that_do_not_decode(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["gt_fields"]["denial_reasons"] = "["
+        rows[1]["gt_fields"]["gt_presence"] = "{"
+        rows[2]["gt_fields"]["gt_presence"] = "[]"
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    findings = audit(tmp_path)
+    assert sum("gt_fields do not decode" in f for f in findings) == 2
+    assert any("gt_presence is not a mapping" in f for f in findings)
+
+
+def test_audit_checks_the_normalized_text_digest(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+
+    def corrupt(rows):
+        rows[0]["normalized_text_sha256"] = "0" * 64
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    assert any("normalized_text_sha256 does not match the text" in f for f in audit(tmp_path))
+
+
+def test_audit_checks_the_determination_label_against_the_claim(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    changed = []
+
+    def corrupt(rows):
+        for row in rows:
+            if decode_gt_fields(row["gt_fields"])["coverage_determination"] == "approved":
+                row["gt_fields"]["coverage_determination"] = "pending"  # a valid word, the wrong answer
+                changed.append(row["filename"])
+                return
+
+    _edit_rows(tmp_path, "ground_truth.jsonl", corrupt)
+    assert changed
+    findings = audit(tmp_path)
+    assert any(f.startswith(changed[0]) and "is not the claim's re-derived determination 'approved'" in f
+               for f in findings)
+
+
+def test_every_checklist_entry_has_its_printed_span(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    for ext in rows(tmp_path, "extended.jsonl"):
+        label = ext["fields"]["claim_checklist"]
+        assert label["as_printed"] == (label["value"] or []), ext["filename"]
+
+
+def test_audit_reports_a_letter_with_no_claim_link(cfg, tmp_path):
+    write_dataset(cfg, tmp_path)
+    truth = {r["filename"]: decode_gt_fields(r["gt_fields"]) for r in rows(tmp_path, "ground_truth.jsonl")}
+    letter = next(name for name, native in truth.items() if native["coverage_determination"])
+
+    def corrupt(lines):
+        for row in lines:
+            if row["filename"] == letter:
+                row["metadata"] = None
+
+    _edit_rows(tmp_path, "default.jsonl", corrupt)
+    assert any(f.startswith(letter) and "has no claim to check against" in f for f in audit(tmp_path))

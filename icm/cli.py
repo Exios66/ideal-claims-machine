@@ -1,0 +1,43 @@
+"""Command line: ``icm generate`` and ``icm audit``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .audit.contract import audit
+from .config import GenConfig, load_config
+from .export.mailroom import write_dataset
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="icm", description="Generate and audit synthetic insurance claim datasets.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    gen = sub.add_parser("generate", help="generate a dataset from a config")
+    gen.add_argument("--config", help="YAML config; defaults apply when omitted")
+    gen.add_argument("--out", required=True, help="output directory")
+    gen.add_argument("--n-claims", type=int, help="override the config's n_claims")
+    gen.add_argument("--seed", type=int, help="override the config's seed")
+    aud = sub.add_parser("audit", help="check a generated dataset against the mailroom contract")
+    aud.add_argument("dataset", help="dataset directory")
+    args = parser.parse_args(argv)
+
+    if args.command == "generate":
+        cfg = load_config(args.config) if args.config else GenConfig()
+        overrides = {k: v for k, v in (("n_claims", args.n_claims), ("seed", args.seed)) if v is not None}
+        cfg = GenConfig.model_validate({**cfg.model_dump(), **overrides})
+        manifest = write_dataset(cfg, args.out)
+        print(json.dumps({"out": args.out, "files": {k: v["rows"] for k, v in manifest["files"].items()},
+                          "splits": manifest["splits"]}, indent=2))
+        return 0
+
+    findings = audit(args.dataset)
+    for finding in findings[:50]:
+        print(finding)
+    print(f"{len(findings)} finding(s)")
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,210 @@
+"""Reference data for the claim world. Every name here is invented.
+
+Phone numbers use the reserved 555-01xx range and e-mail uses example.com,
+so no generated contact detail can reach a real person.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+CARRIERS = (
+    # (name, claim number pattern, policy number pattern); {y}=year, {n}=serial, {L}=line code
+    ("Harborlight Mutual Insurance Company", "HL-{y}-{n:07d}", "HLM{L}{n:08d}"),
+    ("Cedar Ridge Casualty Company", "CR{y2}{L}{n:06d}", "CRC-{L}-{n:07d}"),
+    ("Northgate Assurance Group", "{y}-{L}-{n:06d}", "NG{n:09d}"),
+    ("Bluewater Fidelity Insurance", "BWF{n:08d}", "{L}-{n:07d}-BW"),
+    ("Prairie Standard Insurance Company", "PS-{L}{n:07d}", "PSI {n:08d}"),
+    ("Summit Lantern Indemnity", "SLI/{y2}/{n:06d}", "SL-{y2}-{n:07d}"),
+    ("Old Quarry Mutual", "OQ{y}{n:06d}", "OQM-{n:08d}-{L}"),
+    ("Tidewater Commonwealth Insurance", "TC-{n:08d}", "TCI{L}{n:07d}"),
+)
+AGENCIES = (
+    "Maple Street Insurance Agency", "Kestrel & Row Insurance Services", "Four Corners Agency",
+    "Lakeshore Independent Agents", "Brightwell Insurance Partners", "Stonebridge Agency Group",
+)
+FIRST_NAMES = (
+    "Amara", "Benjamin", "Carmen", "Darnell", "Elena", "Farid", "Grace", "Hiroshi", "Imani", "Jacob",
+    "Keisha", "Liam", "Mei", "Nikhil", "Olivia", "Pablo", "Quinn", "Rosa", "Samuel", "Tanya",
+    "Umar", "Valerie", "Wei", "Ximena", "Yusuf", "Zoe", "Andre", "Bridget", "Caleb", "Deepa",
+)
+LAST_NAMES = (
+    "Abernathy", "Baptiste", "Castellano", "Delacroix", "Eastwood", "Fontaine", "Guerrero", "Halloran",
+    "Ishikawa", "Jankowski", "Kowalczyk", "Lindqvist", "Montgomery", "Nakamura", "Okafor", "Pemberton",
+    "Quintero", "Rasmussen", "Santangelo", "Thibodeaux", "Underhill", "Vasquez", "Whitcombe", "Yamamoto",
+    "Zielinski", "Ashworth", "Bellamy", "Carrington", "Dunmore", "Ellsworth",
+)
+BUSINESSES = (
+    "Copperline Bakery LLC", "Fernhill Hardware Inc.", "Larkspur Fitness Studio", "Redfern Auto Detailing LLC",
+    "Saltmarsh Coffee Roasters", "Wrenfield Property Management", "Harrow & Pike Restaurant Group",
+    "Juniper Lane Daycare Inc.", "Millrace Landscaping LLC", "Oakhollow Dental Supply Co.",
+)
+STREETS = (
+    "Alder Street", "Birchwood Avenue", "Canal Road", "Dogwood Lane", "Elm Court", "Foundry Street",
+    "Granite Way", "Hawthorne Drive", "Ironwood Terrace", "Juniper Place", "Kingfisher Road", "Linden Boulevard",
+)
+CITIES = (
+    ("Ashford Falls", "OH", "44"), ("Briar Glen", "PA", "17"), ("Cobalt Springs", "CO", "80"),
+    ("Dunmore Heights", "NC", "27"), ("Eastlake Crossing", "MI", "48"), ("Fairhaven Mills", "GA", "30"),
+    ("Greywater", "WA", "98"), ("Hollis Landing", "TX", "75"), ("Ironbridge", "IL", "60"),
+    ("Jasper Point", "AZ", "85"),
+)
+
+ATTACHMENT_LABELS = {
+    "claim_form": "Signed claim form",
+    "repair_estimate": "Repair estimate",
+    "police_report": "Police report",
+    "fire_report": "Fire department incident report",
+    "contractor_estimate": "Contractor estimate",
+    "contents_inventory": "Contents inventory",
+    "photos": "Photographs of damage",
+    "incident_report": "Incident report",
+    "medical_bill": "Medical bill",
+    "receipts": "Receipts",
+    "demand_letter": "Demand letter",
+}
+
+
+@dataclass(frozen=True)
+class Peril:
+    key: str
+    label: str
+    descriptions: tuple[str, ...]
+    #: (description, low dollars, high dollars)
+    items: tuple[tuple[str, int, int], ...]
+    extra_documents: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Line:
+    key: str
+    code: str
+    title: str
+    coverage_code: str
+    coverage_name: str
+    limits: tuple[int, ...]  # dollars
+    deductibles: tuple[int, ...]  # dollars
+    notice_limit_days: int
+    base_documents: tuple[str, ...]
+    third_party: bool
+    covered: tuple[Peril, ...]
+    excluded: tuple[Peril, ...]
+    non_covered_items: tuple[str, ...] = field(default=())
+
+    def peril(self, key: str) -> Peril:
+        return next(p for p in (*self.covered, *self.excluded) if p.key == key)
+
+
+AUTO = Line(
+    key="auto", code="AU", title="Automobile", coverage_code="PHYS", coverage_name="Physical Damage (Collision and Comprehensive)",
+    limits=(18000, 25000, 32000, 45000, 60000), deductibles=(250, 500, 1000), notice_limit_days=60,
+    base_documents=("claim_form", "repair_estimate", "photos"), third_party=False,
+    covered=(
+        Peril("collision", "Collision", (
+            "The insured vehicle was struck from behind while stopped at a red light. The rear bumper, trunk lid and both tail lamps were damaged.",
+            "While changing lanes on the highway the insured vehicle made contact with another car. The front passenger door and fender were crushed.",
+            "The insured vehicle slid on wet pavement and hit a guardrail. The front bumper, radiator support and left headlamp need replacement.",
+        ), (("Body repair labor", 900, 4200), ("Replacement parts", 600, 5200), ("Paint and refinish", 400, 1800), ("Towing", 90, 280)),
+            ("police_report",)),
+        Peril("theft", "Theft", (
+            "The insured vehicle was stolen from a parking garage overnight. It was recovered three days later with the ignition column broken and the stereo removed.",
+            "A rear window was broken and the catalytic converter was cut from the insured vehicle while it was parked on the street.",
+        ), (("Ignition and lock repair", 500, 1900), ("Stolen component replacement", 700, 3600), ("Glass replacement", 250, 700)),
+            ("police_report",)),
+        Peril("hail", "Hail", (
+            "A hailstorm dented the hood, roof and trunk of the insured vehicle while it was parked in an open lot. The windshield was cracked.",
+        ), (("Paintless dent repair", 800, 3800), ("Windshield replacement", 350, 900), ("Roof panel repair", 600, 2400))),
+        Peril("vandalism", "Vandalism", (
+            "The insured vehicle was found with all four tires slashed and deep scratches along both sides.",
+        ), (("Tire replacement", 480, 1100), ("Paint and refinish", 700, 2600)), ("police_report",)),
+    ),
+    excluded=(
+        Peril("mechanical_breakdown", "Mechanical breakdown", (
+            "The transmission of the insured vehicle failed while driving. No collision or outside event was involved.",
+        ), (("Transmission replacement", 2800, 5200), ("Towing", 90, 280))),
+        Peril("racing", "Racing or speed contest", (
+            "The insured vehicle left the track and struck a tire barrier during an amateur timed racing event.",
+        ), (("Body repair labor", 1500, 4200), ("Suspension parts", 900, 3200))),
+    ),
+    non_covered_items=("Aftermarket stereo upgrade", "Custom wheel upgrade", "Pre-existing rust repair"),
+)
+
+PROPERTY = Line(
+    key="property", code="HO", title="Homeowners Property", coverage_code="DWL", coverage_name="Dwelling and Personal Property",
+    limits=(150000, 220000, 300000, 425000, 550000), deductibles=(500, 1000, 2500), notice_limit_days=60,
+    base_documents=("claim_form", "contractor_estimate", "photos"), third_party=False,
+    covered=(
+        Peril("fire", "Fire", (
+            "A kitchen fire started at the stove and spread to the cabinets and ceiling. Smoke damaged the adjoining dining room.",
+            "A space heater ignited a curtain in the bedroom. The fire damaged the wall, flooring and furniture before it was put out.",
+        ), (("Structural repair", 4000, 38000), ("Smoke cleaning", 1200, 6500), ("Damaged contents", 800, 9000), ("Temporary housing", 600, 4800)),
+            ("fire_report", "contents_inventory")),
+        Peril("water_discharge", "Sudden water discharge", (
+            "A supply line to the upstairs bathroom burst and water ran through the ceiling into the living room below.",
+            "The water heater tank failed and flooded the finished basement, ruining carpet and drywall.",
+        ), (("Water extraction and drying", 1100, 5200), ("Drywall and flooring repair", 2400, 16000), ("Damaged contents", 500, 6000))),
+        Peril("wind", "Wind", (
+            "High winds tore shingles from the roof and a fallen limb broke a section of fence and a rear window.",
+        ), (("Roof repair", 2800, 14000), ("Fence repair", 600, 3200), ("Window replacement", 350, 1400))),
+        Peril("burglary", "Burglary", (
+            "The back door was forced open while the family was away. Electronics, jewelry and tools were taken.",
+        ), (("Stolen electronics", 900, 5200), ("Stolen jewelry", 600, 4800), ("Door and lock repair", 300, 1300)),
+            ("police_report", "contents_inventory")),
+    ),
+    excluded=(
+        Peril("flood", "Flood", (
+            "Heavy rain caused the nearby creek to overflow and surface water entered the ground floor of the home.",
+        ), (("Water extraction and drying", 2200, 7800), ("Flooring replacement", 3000, 15000), ("Damaged contents", 1500, 9000))),
+        Peril("wear_and_tear", "Wear and tear", (
+            "The roof has leaked gradually over several seasons because the shingles are worn out, staining the bedroom ceiling.",
+        ), (("Roof replacement", 7000, 18000), ("Ceiling repair", 700, 2600))),
+    ),
+    non_covered_items=("Landscaping upgrade", "Maintenance of unrelated plumbing", "Home office business equipment"),
+)
+
+LIABILITY = Line(
+    key="liability", code="GL", title="General Liability", coverage_code="BIPD", coverage_name="Bodily Injury and Property Damage Liability",
+    limits=(100000, 300000, 500000, 1000000), deductibles=(0, 500, 1000), notice_limit_days=90,
+    base_documents=("claim_form", "incident_report"), third_party=True,
+    covered=(
+        Peril("premises_injury", "Premises slip and fall", (
+            "A customer slipped on a wet floor near the entrance and fell, injuring a wrist and hip. An ambulance took the customer to the emergency room.",
+            "A visitor tripped on a loose stair tread on the premises and fell, fracturing an ankle.",
+        ), (("Emergency room treatment", 1800, 9500), ("Follow-up medical care", 900, 12000), ("Lost wages", 600, 7500)),
+            ("medical_bill",)),
+        Peril("damage_to_property_of_others", "Damage to property of others", (
+            "While working at a client's site, the insured's employee knocked over shelving that crushed the client's display equipment.",
+            "A delivery cart operated by the insured's employee rolled into a customer's parked vehicle and damaged the door panel.",
+        ), (("Repair of damaged property", 900, 14000), ("Replacement equipment", 700, 11000)), ("receipts",)),
+        Peril("products_injury", "Product-related injury", (
+            "A customer reported burns after a product sold by the insured overheated during normal use.",
+        ), (("Medical treatment", 1200, 16000), ("Lost wages", 500, 6000)), ("medical_bill",)),
+    ),
+    excluded=(
+        Peril("employee_injury", "Injury to an employee", (
+            "An employee of the insured strained their back lifting stock in the storeroom during a regular shift.",
+        ), (("Medical treatment", 1500, 9000), ("Lost wages", 800, 6000)), ("medical_bill",)),
+        Peril("intentional_act", "Intentional act", (
+            "During an argument the insured's manager deliberately pushed a customer, who fell and was injured.",
+        ), (("Medical treatment", 1400, 8000),), ("medical_bill",)),
+    ),
+    non_covered_items=("Punitive damages demanded", "Claimant's unrelated prior treatment"),
+)
+
+LINES: dict[str, Line] = {line.key: line for line in (AUTO, PROPERTY, LIABILITY)}
+
+#: Reason codes, the determination each leads to, and the sentence a letter prints.
+REASONS: dict[str, tuple[str, str]] = {
+    "R_OK": ("approved", ""),
+    "R_LOSS_BEFORE_INCEPTION": ("denied", "The loss occurred on {date_of_loss}, before the policy took effect on {effective}."),
+    "R_LOSS_AFTER_EXPIRATION": ("denied", "The loss occurred on {date_of_loss}, after the policy expired on {expiration}."),
+    "R_POLICY_NOT_IN_FORCE": ("denied", "The policy was cancelled on {cancelled_on} for {cancel_reason} and was not in force on the date of loss."),
+    "R_DUPLICATE": ("denied", "This loss was already submitted and handled under claim {duplicate_of}."),
+    "R_EXCLUSION": ("denied", "The policy excludes loss caused by {peril_lower}."),
+    "R_LATE_NOTICE": ("denied", "The loss was reported {delay} days after it occurred, beyond the {notice_limit_days}-day notice requirement of the policy."),
+    "R_BELOW_DEDUCTIBLE": ("denied", "The covered amount of {covered} does not exceed the policy deductible of {deductible}."),
+    "R_OVER_LIMIT": ("partial", "The covered amount of {covered} exceeds the policy limit of {limit}; payment is capped at the limit."),
+    "R_ITEM_NOT_COVERED": ("partial", "The following items are not covered by the policy: {not_covered}."),
+    "R_DOCS_MISSING": ("pending", ""),
+    "R_SIU_REFERRAL": ("pending", ""),
+}
