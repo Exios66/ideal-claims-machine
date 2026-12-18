@@ -6,6 +6,14 @@
 `llm-dojo-scoring` 0.30.1, vendored), `Exios66/Mailroom-Corpus-EDA` @ `8671a8e`
 (mailroom-dataset v9.3), `Exios66/mailroom-dojo` @ `bbe0d05` (the lean rewrite workspace)
 
+> **Superseded scorer (2026-12-06).** mailroom-dojo is the source of truth for schemas and
+> scoring; `llm-dojo-scoring` is superseded and its schemas are not what the mailroom requires.
+> Wherever this spec names `llm-dojo-scoring` as the scorer or a dependency, read
+> mailroom-dojo @ `159500e`: the `insurance_claim` class of
+> `config/clients/mailroom-dataset/scoring.yaml`, the `insurance_claim/core@v4` extraction
+> schema, `mailroom_dojo.field_scoring` and the Hub importer. See `icm/schema/contract.py` and
+> `tests/test_mailroom_dojo.py`.
+
 Revision 2 replaces the assumed schema, label format and scorer of revision 1 with the ones
 the mailroom already uses, and reorders the build around the gaps measured in the current
 corpus (section 3). Revision 3 records two decisions (section 10a): output is a separate
@@ -359,9 +367,9 @@ into scored labels unless the mailroom registers the field.
 This is the bare-bones schema every generated document is labeled against from day one.
 The generator imports no mailroom code at runtime (section 10a): the exporter writes from
 the pinned contract in `icm/schema/contract.py`. Drift is caught by tests instead:
-`tests/test_dojo_scoring.py` compares the pinned field types with the scorer's registry and
-scores the ground truth as a prediction. Those tests skip when the scorer checkout is not
-available, so a drift check needs that checkout.
+`tests/test_mailroom_dojo.py` compares the pinned field types, vocabularies and subclasses
+with mailroom-dojo's scoring profile and scores the ground truth as a prediction. Those tests
+skip when the dojo checkout is not available, so a drift check needs that checkout.
 
 How each field's truth is produced:
 
