@@ -9,6 +9,7 @@ module writes exactly that, from a dataset ``icm generate`` wrote and ``icm audi
     manifest.txt
     parquet/default/{train,test}/{split}-00000-of-00001.parquet
     parquet/ground_truth/{train,test}/{split}-00000-of-00001.parquet
+    splits/<split_id>/{assignments.jsonl,manifest.json}    (when the dataset has experiment sets)
 
 ``gt_fields`` is stored as a JSON string (the importer decodes it), because its values are not
 one parquet type across rows: ``claimed_amount`` is a number when stated and empty when not.
@@ -112,4 +113,36 @@ def export_hub(dataset: str | Path, out_dir: str | Path, *, bundles: bool = Fals
         + hashlib.sha256((dataset / "manifest.json").read_bytes()).hexdigest(),
     ]
     (out / "manifest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return {"out": str(out), "rows": len(truth), "shards": counts}
+    summary: dict[str, Any] = {"out": str(out), "rows": len(truth), "shards": counts}
+    if manifest.get("experiment_sets"):
+        summary["split"] = _export_split(dataset, out, manifest["experiment_sets"], {r["document_id"] for r in truth})
+    return summary
+
+
+def _export_split(dataset: Path, out: Path, sets: dict[str, Any], ids: set[str]) -> dict[str, Any]:
+    """The dataset's experiment sets, cut to the rows this export holds, in the source shape
+    ``mailroom-labels import-splits`` reads. dojo checks a split against the index of the Hub
+    revision it is imported with, and a Hub export holds the documents or the packages, not
+    both: so the export carries its own split, every row of it in the export and every row of
+    the export in it. ``dataset.revision`` names the export (sha1 of its ``manifest.txt``)."""
+    directory = dataset / sets["path"]
+    source = json.loads((directory / "manifest.json").read_text())
+    kept = [line for line in (directory / "assignments.jsonl").read_text().splitlines()
+            if json.loads(line)["id"] in ids]
+    data = "".join(line + "\n" for line in kept).encode("utf-8")
+    counted: dict[str, int] = {name: 0 for name in source["sizes"]}
+    for line in kept:
+        counted[json.loads(line)["set"]] += 1
+    split = {
+        **source,
+        "sizes": counted,
+        "dataset": {"name": source["dataset"]["name"],
+                    "revision": hashlib.sha1((out / "manifest.txt").read_bytes()).hexdigest(),
+                    "revision_note": "sha1 of the Hub export's manifest.txt"},
+        "files": {"assignments.jsonl": hashlib.sha256(data).hexdigest()},
+    }
+    target = out / "splits" / sets["split_id"]
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "assignments.jsonl").write_bytes(data)
+    (target / "manifest.json").write_text(json.dumps(split, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return {"path": target.relative_to(out).as_posix(), "rows": len(kept), "sizes": counted}

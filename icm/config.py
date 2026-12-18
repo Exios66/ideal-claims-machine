@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .scenarios.defects import REGISTRY
+from .splits import SplitConfig
 from .world.reference import LINES
 from .world.sampler import MAX_CLAIMS
 
@@ -57,6 +58,10 @@ class GenConfig(BaseModel):
     #: ``doc_text`` what OCR (the tesseract binary) reads from them; they need renditions
     #: text, pdf and png, and text_grade T0 (the OCR text is the text's damage).
     image_grade: str = "Q1"
+    #: Experiment sets (``icm.splits``): assigns every claim file to dev, calibration or the sealed
+    #: held-out set and writes ``splits/<split_id>/`` in mailroom-dojo's format. Unset, the Hub
+    #: split follows the mailroom rule and no set is assigned.
+    splits: SplitConfig | None = None
 
     @field_validator("lob_weights")
     @classmethod

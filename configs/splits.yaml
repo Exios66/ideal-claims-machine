@@ -1,0 +1,14 @@
+# Dev, calibration and held-out sets (mailroom-dojo's runbook-v2 shape): every matter in one set,
+# the held-out set on the Hub's test split and drawn in colours no other set uses.
+# `icm coverage <out> --baseline <dojo>/config/clients/mailroom-dataset/splits/runbook-v2/assignments.jsonl`
+# puts the result beside the real corpus.
+dataset_name: ideal-claims-splits
+seed: 20261206
+as_of_date: 2026-12-01
+n_claims: 90
+lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1}
+defect_rate: 0.5
+bundles: [claim_submission, claim_file]
+splits:
+  split_id: icm-v1        # a sealed draw: change the weights or counts under a new id, never this one
+  sets: {dev: 0.3, calibration: 0.35, heldout: 0.35}

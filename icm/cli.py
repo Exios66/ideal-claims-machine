@@ -1,4 +1,4 @@
-"""Command line: ``icm generate``, ``icm audit``, ``icm gallery`` and ``icm export-hub``."""
+"""Command line: ``icm generate``, ``icm audit``, ``icm coverage``, ``icm gallery`` and ``icm export-hub``."""
 
 from __future__ import annotations
 
@@ -36,6 +36,11 @@ def main(argv: list[str] | None = None) -> int:
     hub.add_argument("--bundles", action="store_true", help="export the claim packages instead of single documents")
     aud = sub.add_parser("audit", help="check a generated dataset against the mailroom contract")
     aud.add_argument("dataset", help="dataset directory")
+    cov = sub.add_parser("coverage", help="what a dataset adds per class, subclass and set, and its field evidence")
+    cov.add_argument("dataset", help="dataset directory")
+    cov.add_argument("--baseline", help="a dojo split's assignments.jsonl, e.g. splits/runbook-v2/assignments.jsonl")
+    cov.add_argument("--floor", type=int, default=0, help="least documents per class/subclass cell in each set")
+    cov.add_argument("--max-dominant", type=float, help="most share one value of a label field may hold")
     args = parser.parse_args(argv)
 
     if args.command == "generate":
@@ -65,6 +70,13 @@ def main(argv: list[str] | None = None) -> int:
 
         print(json.dumps(export_hub(args.dataset, args.out, bundles=args.bundles), indent=2))
         return 0
+
+    if args.command == "coverage":
+        from .audit.balance import coverage
+
+        report = coverage(args.dataset, args.baseline, floor=args.floor, max_dominant=args.max_dominant)
+        print(json.dumps(report, indent=2))
+        return 1 if report["failures"] else 0
 
     findings = audit(args.dataset)
     for finding in findings[:50]:

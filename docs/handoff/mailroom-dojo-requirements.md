@@ -138,10 +138,30 @@ a `group_role` or document class of their own.
 All files of a claim share one split. The `md5(filename)` rule is unchanged; filenames are chosen
 so that every file of a matter lands in the matter's split. Dojo needs no change for this.
 
+### 8. Register the synthetic experiment sets (split `icm-v1`)
+
+A config with a `splits` block assigns every matter to `dev`, `calibration` or `heldout` and
+writes `splits/<split_id>/assignments.jsonl` (`mailroom.experiment_split/v1`, the runbook-v2
+columns) with a source manifest. `icm export-hub` writes the same split cut to the rows it
+exports. `mailroom_labels.splits.parse_assignments` and `build_splits` accept it against the
+index of our own Hub snapshot, and `load_splits` reads it back with every Hub split agreeing
+with its set (`tests/test_mailroom_dojo.py::test_experiment_sets_import_into_dojo`).
+
+What the generator guarantees: a matter never spans two sets; `heldout` is always the Hub's
+`test` split; held-out matters use carrier palettes no other set uses; a draw is sealed by its
+`split_id`, and a changed draw gets a new id rather than a regenerated held-out set.
+
+The ask: import `icm-v1` beside runbook-v2 once the synthetic Hub revision is pinned (item 3),
+and confirm that synthetic documents add to the runbook sets (a separate stratum) instead of
+replacing real ones. `icm coverage --baseline splits/runbook-v2/assignments.jsonl` shows both side
+by side.
+
 ## How the generator stays in step
 
 `icm/schema/contract.py` pins `MAILROOM_DOJO_COMMIT`. `tests/test_mailroom_dojo.py` fails when the
 profile's field types, vocabularies, subclass tokens, CMS variant markers or the core v4 field
 list change, so a dojo change that affects claims is seen here on the next pin bump. When dojo
 registers a token from item 1, the test asks for it to move from `NEW_SUBCLASSES` to
-`KNOWN_SUBCLASSES`.
+`KNOWN_SUBCLASSES`. `icm/classes/registry.py` holds one spec per class; the correspondence spec
+(fields, subclasses, vocabularies, core v3) is checked against the profile the same way, and the
+`other` spec, which dojo has not registered, is checked to still be unregistered.

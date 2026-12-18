@@ -1,0 +1,113 @@
+"""``icm coverage``: what a generated dataset adds to the mailroom corpus, per class, subclass and
+experiment set, and whether each scored field carries enough evidence to be admitted.
+
+The baseline is a dojo split file (``splits/runbook-v2/assignments.jsonl``): one row per real
+document with its ``doc_class``, ``subclass`` and ``set``. The report puts the generated rows
+beside it, so a balance config can be checked against the gaps it was written to fill (spec:
+synthetic documents add to the corpus, they never replace real ones).
+
+Evidence, per class and field, from the generated ground truth, as dojo's field admission reads it:
+
+- ``valued``: the share of documents whose label is ``populated``. A field valued on no document
+  (correspondence ``demand_amount`` in the corpus: 0 of 751) cannot be calibrated.
+- ``dominant``: for a label field, the share of its most frequent value among valued documents.
+  A field one value dominates (correspondence ``urgency``: 0.884) scores a constant guess well.
+
+A floor (``--floor``) is the least each class/subclass cell must hold in each set the dataset
+writes, baseline plus generated, for every class the dataset writes; a ceiling (``--max-dominant``) the most one label value may hold. Either one missed
+makes the command exit 1.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+from ..classes import REGISTRY, spec_for
+
+#: The set a document of a dataset without experiment sets is counted under: its Hub split.
+UNASSIGNED = "unassigned:{split}"
+
+
+def _read(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _cells(rows: list[dict[str, Any]]) -> Counter[tuple[str, str, str]]:
+    return Counter((r["doc_class"], r.get("subclass") or "", r["set"]) for r in rows)
+
+
+def generated_assignments(dataset: Path) -> list[dict[str, Any]]:
+    """One ``{id, doc_class, subclass, set}`` per generated document (packages are not corpus
+    documents): from the dataset's split when it has one, else its Hub split."""
+    manifest = json.loads((dataset / "manifest.json").read_text())
+    truth = _read(dataset / "ground_truth.jsonl")
+    ids = {r["document_id"] for r in truth}
+    if manifest.get("experiment_sets"):
+        rows = _read(dataset / manifest["experiment_sets"]["path"] / "assignments.jsonl")
+        return [r for r in rows if r["id"] in ids]
+    return [{"id": r["document_id"], "doc_class": r["expected"], "subclass": r["expected_subclass"],
+             "set": UNASSIGNED.format(split=r["split"])} for r in truth]
+
+
+def evidence(dataset: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    """``{class: {field: {documents, valued, dominant, dominant_value}}}`` over the ground truth."""
+    by_class: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in _read(dataset / "ground_truth.jsonl"):
+        by_class[row["expected"]].append(row)
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for key, rows in sorted(by_class.items()):
+        spec = spec_for(key)
+        fields: dict[str, dict[str, Any]] = {}
+        for name, kind in spec.field_types.items():
+            values = [r["gt_fields"].get(name, "") for r in rows
+                      if json.loads(r["gt_fields"]["gt_presence"]).get(name) == "populated"]
+            stat: dict[str, Any] = {"documents": len(rows), "valued": round(len(values) / len(rows), 4)}
+            if kind == "label" and values:
+                value, count = Counter(values).most_common(1)[0]
+                stat |= {"dominant": round(count / len(values), 4), "dominant_value": value}
+            fields[name] = stat
+        out[key] = fields
+    return out
+
+
+def coverage(dataset: str | Path, baseline: str | Path | None = None, *, floor: int = 0,
+             max_dominant: float | None = None) -> dict[str, Any]:
+    """The report (see the module docstring), with ``failures`` listing every floor or ceiling missed."""
+    dataset = Path(dataset)
+    ours = _cells(generated_assignments(dataset))
+    base = _cells(_read(Path(baseline))) if baseline else Counter()
+    sets = sorted({s for _, _, s in ours} | {s for _, _, s in base})
+    pairs = sorted({(c, sc) for c, sc, _ in ours} | {(c, sc) for c, sc, _ in base})
+    # A class this generator writes is checked on every subclass it writes, present or not.
+    for key in sorted({c for c, _, _ in ours} & set(REGISTRY)):
+        pairs = sorted(set(pairs) | {(key, sc) for sc in spec_for(key).emitted_subclasses})
+    our_sets = {s for _, _, s in ours}
+    table = []
+    failures: list[str] = []
+    for cls, sub in pairs:
+        for name in sets:
+            b, g = base[(cls, sub, name)], ours[(cls, sub, name)]
+            table.append({"doc_class": cls, "subclass": sub, "set": name, "baseline": b, "generated": g,
+                          "total": b + g})
+            # A floor binds the subclasses and sets this dataset writes, never the corpus alone.
+            written = cls in REGISTRY and any(c == cls for c, _, _ in ours) and sub in spec_for(cls).emitted_subclasses
+            if floor and written and name in our_sets and b + g < floor:
+                failures.append(f"{cls}/{sub or '-'} in {name}: {b + g} < floor {floor}")
+    found = evidence(dataset)
+    if max_dominant is not None:
+        for cls, fields in found.items():
+            for field, stat in fields.items():
+                if stat.get("dominant", 0) > max_dominant:
+                    failures.append(f"{cls}.{field}: {stat['dominant_value']!r} holds {stat['dominant']} "
+                                    f"of valued documents > {max_dominant}")
+    return {
+        "dataset": str(dataset),
+        "baseline": str(baseline) if baseline else None,
+        "sets": sets,
+        "cells": table,
+        "evidence": found,
+        "failures": failures,
+    }
