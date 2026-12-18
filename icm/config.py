@@ -50,6 +50,8 @@ class GenConfig(BaseModel):
     #: arrived on paper: handwritten entries, a signature, the mailroom's RECEIVED stamp. It changes
     #: the PDF and page images, never the text, so it needs the pdf rendition.
     fill_noise_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    #: Chance a claim file arrives with a file defect: a conflicting, stray or duplicate attachment.
+    file_defect_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     #: Image grade of the page images (spec section 9): "Q1" born-digital; "Q2" office scan,
     #: "Q3" mailroom scan, "Q4" fax, "Q5" phone photo. Q2-Q5 ship degraded page images and make
     #: ``doc_text`` what OCR (the tesseract binary) reads from them; they need renditions

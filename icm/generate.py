@@ -27,6 +27,10 @@ class GeneratedClaim:
     layouts: list[Doc]
     #: Content noise written into each document (``icm.noise.content``), in the same order.
     content: list[dict] = field(default_factory=list)
+    #: Per document: the file defect that touched it (``icm.scenarios.file_defects``), or ``{}``.
+    file: list[dict] = field(default_factory=list)
+    #: The claim file's defect, registered, or None.
+    file_defect: dict | None = None
 
 
 MAX_REDRAWS = 50
@@ -83,8 +87,16 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
             record = {"fields": {}, "review_expected": False, "review_reason": ""}
         documents.append(label)
         content.append(record)
+    layouts = [doc for doc, _ in rendered]
+    flags: list[dict] = [{} for _ in documents]
+    file_defect = None
+    if cfg.file_defect_rate:
+        from .scenarios import file_defects
+
+        layouts, documents, content, flags, file_defect = file_defects.apply(
+            cfg, claim, layouts, documents, content, substream(cfg.seed, "file-defect", index))
     return GeneratedClaim(claim=claim, decision=decision, defect=defect, documents=documents,
-                          layouts=[doc for doc, _ in rendered], content=content)
+                          layouts=layouts, content=content, file=flags, file_defect=file_defect)
 
 
 def generate(cfg: GenConfig) -> Iterator[GeneratedClaim]:

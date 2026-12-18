@@ -167,8 +167,9 @@ def test_claim_packages_score_perfectly_under_dojo(profile, tmp_path):
 # --- dojo's Hub importer reads our export ----------------------------------------------------
 
 
+@pytest.mark.parametrize("file_defect_rate", [0.0, 0.6], ids=["clean_files", "file_defects"])
 @pytest.mark.parametrize("bundles", [False, True], ids=["documents", "claim_packages"])
-def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles):
+def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles, file_defect_rate):
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
     hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
     from mailroom_labels.profile import load_profile
@@ -177,7 +178,7 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles):
     from icm.export.hub import export_hub
 
     data, layout = tmp_path / "data", tmp_path / "hub-layout"
-    write_dataset(GenConfig(n_claims=60, seed=11, lob_weights=ALL_LINES), data)
+    write_dataset(GenConfig(n_claims=60, seed=11, lob_weights=ALL_LINES, file_defect_rate=file_defect_rate), data)
     export_hub(data, layout, bundles=bundles)
 
     listed = hub.parse_dataset_manifest((layout / "manifest.txt").read_text(encoding="utf-8"))
@@ -193,7 +194,12 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles):
     source = manifest.source
     assert source["unparseable_gt_fields"] == []
     assert source["text_check"]["verified"] == source["rows"] and not source["text_unverified_documents"]
-    assert source["presence_mapped"] == {}, "a pending_annotation label reached dojo"
+    if file_defect_rate and bundles:
+        # Two documents of a package that contradict each other leave its value ambiguous: unscored.
+        # The defective set holds such packages, so the mapping must have happened.
+        assert set(source["presence_mapped"]) == {"pending_annotation->unlabeled"}
+    else:
+        assert source["presence_mapped"] == {}, "a pending_annotation label reached dojo"
 
     truth_file = "bundles_ground_truth.jsonl" if bundles else "ground_truth.jsonl"
     truth = {r["document_id"]: r for r in map(json.loads, (data / truth_file).read_text().splitlines())}
@@ -205,6 +211,10 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles):
             contract.DOC_TYPE, want["expected_subclass"], want["split"])
         presence = json.loads(want["gt_fields"]["gt_presence"])
         for field in contract.FIELD_TYPES:
+            if presence[field] == "pending_annotation":
+                assert file_defect_rate and row["fields"][field]["presence"] == "unlabeled", (doc_id, field)
+                assert want["review_expected"] == "true", (doc_id, field)
+                continue
             assert row["fields"][field]["presence"] == presence[field], (doc_id, field)
             assert row["fields"][field]["presence"] != "unlabeled", (doc_id, field)
 
@@ -268,3 +278,22 @@ def test_unreadable_fields_import_as_unlabelled(tmp_path, heavy):
         for field in contract.FIELD_TYPES:
             want = "unlabeled" if presence[field] == "pending_annotation" else presence[field]
             assert row["fields"][field]["presence"] == want, (row["document_id"], field)
+
+
+def test_file_defects_score_perfectly_under_dojo(profile, tmp_path):
+    """Conflicting, stray and duplicate attachments: each labelled as its page states it, so the
+    ground truth fed back still scores 1.0, packages included."""
+    from mailroom_dojo.field_scoring import score_extraction
+
+    from icm.export.mailroom import decode_gt_fields
+
+    write_dataset(GenConfig(n_claims=60, seed=23, lob_weights=ALL_LINES, file_defect_rate=0.8), tmp_path)
+    for prefix in ("", "bundles_"):
+        text = {r["filename"]: r["doc_text"]
+                for r in map(json.loads, (tmp_path / f"{prefix}default.jsonl").read_text().splitlines())}
+        for row in map(json.loads, (tmp_path / f"{prefix}ground_truth.jsonl").read_text().splitlines()):
+            truth, subclass = decode_gt_fields(row["gt_fields"]), row["expected_subclass"]
+            result = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=text[row["filename"]],
+                                      subclass=subclass)
+            assert result.overall_score == 1.0, (row["filename"], result.field_scores)
+            assert result.audit_support["verified_precision"] == 1.0, row["filename"]
