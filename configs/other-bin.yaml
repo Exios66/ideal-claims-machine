@@ -1,0 +1,14 @@
+# The other bin beside the claims: invoices first, junk mail, the must-not-be-other hard positives
+# (terse claim notes, emails quoting an invoice) and invoice/dunning-letter boundary pairs, split
+# into dev, calibration and held-out sets. `icm primer <out> --out <dir>` writes the bin's
+# templates catalog and primer from it.
+dataset_name: ideal-claims-other-bin
+seed: 20261207
+as_of_date: 2026-12-01
+n_claims: 30
+lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1}
+other_mail:
+  n_matters: 150
+  hard_positive_rate: 0.2   # must-not-be-other documents
+  pair_rate: 0.35           # invoices that arrive with their dunning letter
+splits: {split_id: icm-v1}

@@ -416,3 +416,92 @@ def test_dfe_expectations_score_perfectly_under_dojo(tmp_path):
         kinds_seen.add(row["attachment_kind"])
         dispositions.add(row["disposition"])
     assert kinds_seen == set(kinds) and set(spec.DISPOSITIONS) <= dispositions
+
+
+# --- the other bin: dojo imports it, and scores its perfect answers 1.0 ------------------------
+
+
+def _with_proposed_classes(tmp_path):
+    """dojo's scoring profile with the proposed ``other/core.v1`` added (the handoff's request)."""
+    import yaml
+
+    from icm.classes.registry import OTHER
+
+    scoring = _yaml(CLIENT / "scoring.yaml")
+    assert "other" not in {c["key"] for c in scoring["classes"]}, "registered upstream: copy dojo's class"
+    fields: dict = {}
+    for name, kind in OTHER.field_types.items():
+        vocab = OTHER.vocabularies.get(name)
+        fields[name] = {"type": kind, "vocabulary": {"tokens": list(vocab), "fold": "exact"}} if vocab else kind
+    scoring["classes"].append({"key": "other", "status": "live",
+                               "subclasses": {"tokens": list(OTHER.subclasses), "fold": "allowed_set"},
+                               "fields": fields})
+    (tmp_path / "scoring.yaml").write_text(yaml.safe_dump(scoring), encoding="utf-8")
+    dojo_profile = pytest.importorskip("mailroom_dojo.profile", reason="mailroom-dojo packages not installed")
+    return dojo_profile.load_scoring_profile(tmp_path / "scoring.yaml")
+
+
+def test_other_bin_scores_perfectly_under_dojo(tmp_path):
+    from mailroom_dojo.field_scoring import score_extraction
+
+    from icm.classes import spec_for
+    from icm.config import OtherMailConfig
+    from icm.export.mail import decode_fields
+
+    profile = _with_proposed_classes(tmp_path)
+    data = tmp_path / "data"
+    write_dataset(GenConfig(n_claims=4, seed=29, lob_weights=ALL_LINES,
+                            other_mail=OtherMailConfig(n_matters=150)), data)
+    text = {r["filename"]: r["doc_text"] for r in map(json.loads, (data / "default.jsonl").read_text().splitlines())}
+    seen = set()
+    for row in map(json.loads, (data / "ground_truth.jsonl").read_text().splitlines()):
+        if not row["matter_id"].startswith("ICM-OTHER-"):
+            continue
+        spec = spec_for(row["expected"])
+        truth = decode_fields(row["gt_fields"], dict(spec.field_types))
+        result = score_extraction(profile, row["expected"], truth, truth, doc_text=text[row["filename"]],
+                                  subclass=row["expected_subclass"])
+        where = (row["filename"], row["expected"])
+        assert result.overall_score == 1.0, (where, result.field_scores)
+        assert result.audit_support["verified_precision"] == 1.0, (where, result.audit_support)
+        seen.add((row["expected"], row["expected_subclass"]))
+    assert {c for c, _ in seen} == {"other", "correspondence", "insurance_claim"}
+
+
+def test_other_bin_imports_into_dojo_with_its_split(tmp_path):
+    pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
+    hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
+    dojo_splits = pytest.importorskip("mailroom_labels.splits", reason="mailroom-labels not installed")
+    from mailroom_labels.models import CorpusEntry
+    from mailroom_labels.profile import load_profile
+    from mailroom_labels.snapshot import load_snapshot
+
+    from icm import splits
+    from icm.config import OtherMailConfig
+    from icm.export.hub import export_hub
+
+    data, layout = tmp_path / "data", tmp_path / "hub-layout"
+    write_dataset(GenConfig(n_claims=20, seed=31, lob_weights=ALL_LINES, other_mail=OtherMailConfig(n_matters=60),
+                            splits=splits.SplitConfig(split_id="icm-v1")), data)
+    summary = export_hub(data, layout)
+    pins = {"0" * 40: {p.relative_to(layout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in layout.rglob("*") if p.is_file()}}
+    profile_path = CLIENT / "profile.yaml"
+    built = hub.build_hub(
+        tmp_path / "snapshot", dataset_dir=layout, default_dir=layout, profile=load_profile(profile_path),
+        profile_sha256=hashlib.sha256(profile_path.read_bytes()).hexdigest(),
+        repository=contract.SOURCE_CORPUS, revision="0" * 40, pins=pins,
+    )
+    source = built.source
+    assert source["unparseable_gt_fields"] == [] and not source["text_unverified_documents"]
+    rows = [r.data for r in load_snapshot(tmp_path / "snapshot").rows()]
+    assert {r["doc_class"] for r in rows} == {"insurance_claim", "other", "correspondence"}
+    index = {r["document_id"]: CorpusEntry(document_id=r["document_id"], doc_class=r["doc_class"],
+                                           subclass=r["subclass"], split=r["split"]) for r in rows}
+    split_dir = layout / summary["split"]["path"]
+    manifest = dojo_splits.build_splits(
+        tmp_path / "imported", source_file=split_dir / "assignments.jsonl", source_manifest=split_dir / "manifest.json",
+        source_path="splits/icm-v1", repository=contract.SOURCE_CORPUS, commit="0" * 40, index=index,
+        index_ref={"snapshot_id": "icm-test", "manifest_hash": "0" * 64, "revision": "0" * 40},
+    )
+    assert manifest["index_check"]["result"] == "pass" and manifest["index_check"]["assigned_in_index"] == len(rows)

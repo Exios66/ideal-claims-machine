@@ -29,6 +29,7 @@ and scan grades:
 | Coverage per axis, with required values that fail a run when empty | |
 | Dev, calibration and held-out sets in dojo's split format, and coverage against its corpus | |
 | The Digital Forensics Expert's expected attachment triage and archive packages | |
+| The `other` bin: invoices, junk mail, hard positives, boundary pairs, triage, and the primer | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 | Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
@@ -63,6 +64,7 @@ always produces the same bytes, and claim number 17 is the same claim in a run o
 | `dfe.jsonl` | The Digital Forensics Expert's expected triage of every attachment: kind, key facts, flags, disposition (below) |
 | `packages.jsonl` | One archive package per claim file: the claim form as parent, its attachments nested under it |
 | `splits/<split_id>/` | With `splits`: the dev, calibration and held-out assignments in dojo's split format |
+| `other_bin.jsonl` | With `other_mail`: for every non-claim document, what routing and triage of the `other` bin must do |
 
 ## Claim files
 
@@ -242,6 +244,40 @@ every document of the file exactly once, the same documents as the `claim_file` 
 The proposed `attachment/core.v1` schema (`attachment_kind`, `key_facts`, `flags`,
 `disposition`) scores every expected answer 1.0 under dojo's own scorer, with every fact
 verified in the text (`tests/test_mailroom_dojo.py`).
+
+## The `other` bin
+
+`other` is classification's last resort: a document goes there only when it fails the
+definition of every named class, and a partial fit goes to that class with review. What lands
+there is still scored. An `other_mail` block writes the bin's documents beside the claims:
+
+```yaml
+other_mail:
+  n_matters: 150          # matters of non-claim mail
+  kind_weights: {}        # share per kind; default: invoices the largest share
+  hard_positive_rate: 0.2 # must-not-be-other documents
+  pair_rate: 0.35         # invoices arriving with their dunning letter
+```
+
+| Group | Documents | Class | Triage if found in the bin |
+|---|---|---|---|
+| must be other | invoice (vendor, past due, utility: held-out only), receipt, account statement, purchase order, packing slip, marketing, newsletter, spam, phishing-style email, blank or illegible page, personal note, other | `other` | `archive`, `discard_spam` or `review` |
+| must not be other | a terse claim note; an email quoting an invoice | `insurance_claim`, `correspondence` | `reclaim` to its class |
+| boundary pair | an invoice and its dunning letter, one matter | `other` + `correspondence` (`demand`) | the letter is reclaimed |
+
+An `other` document is labelled against the proposed `other/core.v1`: `other_kind`, `issuer`,
+`recipient`, `document_date`, `reference_number`, `total_amount`, `due_date`, `key_facts` (what
+it states that no schema asks for), `triage_action`, `reclaim_class`, `subject_matter`,
+`keywords`. It routes to `digital_forensics_expert`, who owns the bin.
+`other_bin.jsonl` records each document's calibration group and expected triage. Every vendor
+and brand is invented, every link a reserved `.example` domain, and a phishing-style message has
+no working form: it exists to train the discard decision.
+
+`icm primer <dataset> --out <dir>` writes the bin's templates catalog
+(`other-templates.json`, read by the `other_templates` tool), the attachment catalog for the
+DFE (`attachment-templates.json`) and `other-bin-primer.md`. Both are generated from the
+template registries, with examples from the `dev` set only. `configs/other-bin.yaml` is an
+example.
 
 ## Experiment sets
 
