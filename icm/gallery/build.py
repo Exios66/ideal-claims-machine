@@ -15,8 +15,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from ..schema import contract
-
 ASSETS = Path(__file__).parent / "assets"
 FULL_WIDTH, THUMB_WIDTH = 1100, 340
 
@@ -37,35 +35,66 @@ def _jpeg(png: bytes, width: int) -> bytes:
 
 
 def collect(dataset: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """One record per document, of any class: its routing, set, labels (the fields of its class's
+    spec), how it was written (typed or by hand) and what the DFE must say of it."""
+    from ..classes import spec_for
+
     manifest = json.loads((dataset / "manifest.json").read_text())
     if not (dataset / "renditions.jsonl").exists():
         raise SystemExit(f"{dataset}: no renditions.jsonl; generate with renditions [text, pdf, png]")
     default = {r["filename"]: r for r in _read(dataset / "default.jsonl")}
     extended = {r["filename"]: r for r in _read(dataset / "extended.jsonl")}
     renditions = {r["filename"]: r for r in _read(dataset / "renditions.jsonl")}
+    dfe = {r["filename"]: r for r in _read(dataset / "dfe.jsonl")} if (dataset / "dfe.jsonl").exists() else {}
     docs = []
     for gt in _read(dataset / "ground_truth.jsonl"):
         name = gt["filename"]
         ext, meta, rend = extended[name], default[name]["metadata"], renditions[name]
+        expect = ext.get("expectations", {})
         presence = json.loads(gt["gt_fields"]["gt_presence"])
         fields = []
-        for field, kind in contract.FIELD_TYPES.items():
+        for field, kind in spec_for(gt["expected"]).field_types.items():
             label = ext["fields"][field]
             fields.append({"name": field, "type": kind, "value": label["value"], "presence": presence[field]})
+        triage = dfe.get(name, {})
+        stream = ext.get("stream", "claims")
         docs.append({
             "id": gt["document_id"], "filename": name, "stem": name.removesuffix(".txt"),
             "matter": gt["matter_id"], "position": int(gt["thread_position"]), "size": int(gt["thread_size"]),
             "doc_kind": ext["doc_kind"], "group_role": gt["group_role"], "title": rend.get("title", ""),
             "class": gt["expected"], "subclass": gt["expected_subclass"], "split": gt["split"],
+            "set": ext.get("set", ""), "stream": stream,
             "specialist": gt["expected_specialist"], "stage": gt["expected_stage"],
-            "review": gt["review_expected"], "line": meta["category"], "peril": meta["peril"],
-            "carrier": meta["insurance_company"], "determination": ext.get("determination", ""),
-            "reasons": ext.get("reasons", []), "defect": ext.get("defect", ""),
-            "intent": ext["fields"]["intent"]["value"], "fields": fields,
-            "pages": [p["path"] for p in rend["pages"]], "pdf": rend["pdf"]["path"],
+            "review": gt["review_expected"], "line": meta.get("category", "") if stream == "claims" else "",
+            "peril": meta.get("peril", ""), "carrier": meta.get("insurance_company", ""),
+            "determination": ext.get("determination", ""), "reasons": ext.get("reasons", []),
+            "defect": ext.get("defect", ""), "intent": (ext["fields"].get("intent") or {}).get("value") or "",
+            "handwritten": "handwritten" if expect.get("handwritten") or "fill_noise" in rend else "typed",
+            "hand": expect.get("hand", ""), "paper": expect.get("paper", ""), "variant": expect.get("variant", ""),
+            "calibration_group": expect.get("calibration_group", ""),
+            "flags": triage.get("flags", []), "disposition": triage.get("disposition", ""),
+            "attachment_kind": triage.get("attachment_kind", ""),
+            "fields": fields, "pages": [p["path"] for p in rend["pages"]], "pdf": rend["pdf"]["path"],
         })
     docs.sort(key=lambda d: (d["matter"], d["position"]))
     return docs, manifest
+
+
+def nested_packages(dataset: Path) -> dict[str, dict[str, Any]]:
+    """The DFE's archive package per claim file (``packages.jsonl``): the claim form as the
+    parent, its attachments as nested relations, then the carrier's documents and the detached."""
+    if not (dataset / "packages.jsonl").exists():
+        return {}
+    keep = ("document_id", "filename", "position", "attachment_kind", "group_role", "flags", "disposition")
+    out = {}
+    for package in _read(dataset / "packages.jsonl"):
+        out[package["matter_id"]] = {
+            "claim_number": package.get("claim_number", ""),
+            "parent": {k: v for k, v in (package["parent"] or {}).items() if k in keep},
+            **{key: [{k: v for k, v in m.items() if k in keep} for m in package[key]]
+               for key in ("attachments", "correspondence", "carrier_documents", "detached")},
+        }
+    return out
 
 
 def build_gallery(dataset: str | Path, out_dir: str | Path, include_pdfs: bool = False) -> dict[str, Any]:
@@ -105,16 +134,21 @@ def build_gallery(dataset: str | Path, out_dir: str | Path, include_pdfs: bool =
                 {"kind": record["kind"], "size": len(record["documents"]), "pdf": pdf,
                  "documents": [d["doc_kind"] for d in record["documents"]]})
 
+    # Claim files only: a terse claim note in the other bin is an insurance claim but no claim file.
+    claims = [d for d in docs if d["stream"] == "claims"]
     summary = {
         "dataset": manifest["dataset_name"], "generator": manifest["generator_version"],
         "seed": manifest["config"]["seed"], "documents": len(docs),
-        "claim_files": len({d["matter"] for d in docs}),
+        "matters": len({d["matter"] for d in docs}),
+        "claim_files": len({d["matter"] for d in claims}),
         "labels": manifest.get("label_completeness", {}),
-        "by_line": dict(Counter(d["line"] for d in docs if d["position"] == 1)),
-        "by_determination": dict(Counter(d["determination"] for d in docs if d["position"] == 1)),
+        "by_class": dict(Counter(d["class"] for d in docs)),
+        "by_line": dict(Counter(d["line"] for d in claims if d["position"] == 1)),
+        "by_determination": dict(Counter(d["determination"] for d in claims if d["position"] == 1)),
     }
     summary["packages"] = sum(len(v) for v in packages.values())
-    payload = json.dumps({"summary": summary, "docs": docs, "packages": packages}, ensure_ascii=False, sort_keys=True)
+    payload = json.dumps({"summary": summary, "docs": docs, "packages": packages,
+                          "archive": nested_packages(dataset)}, ensure_ascii=False, sort_keys=True)
     # Neutralise "</" so no value can close the script element it is embedded in.
     (out / "data.js").write_text("window.ICM_DATA=" + payload.replace("</", "<\\/") + ";\n", encoding="utf-8")
     shutil.copyfile(ASSETS / "index.html", out / "index.html")

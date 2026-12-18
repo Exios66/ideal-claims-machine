@@ -513,6 +513,34 @@ How attachments are handled:
 
 ---
 
+## 6b. Beyond claims: the DFE, the `other` bin and correspondence (built, stacks 10–15)
+
+The generator also fills the mailroom corpus's gaps outside insurance claims. The scope and its
+reasons are in `docs/superpowers/plans/2026-12-06-dfe-other-bin-correspondence-scope.md`; in short:
+
+- **Every class from one registry.** `icm/classes/registry.py` holds a `ClassSpec` per class
+  (`insurance_claim`, `correspondence`, `other`): fields, types, subclasses, vocabularies, pinned
+  to dojo where dojo defines them. Rows, the audit, label completeness, coverage and the gallery
+  all read the document's own class spec.
+- **Dev, calibration and held-out sets** (`icm/splits.py`), per stream and exact; a matter never
+  spans two sets; held-out matters get carrier palettes, layouts (a forwarded email) and a hand
+  no other set has.
+- **The Digital Forensics Expert's expected answers**: per attachment (`dfe.jsonl`: kind, key
+  facts, relation, forensic flags, disposition) and per claim file (`packages.jsonl`: the claim
+  form as the parent, attachments nested under it).
+- **The `other` bin** (`icm/mail/other.py`), the DFE's: invoices first, commercial paper, junk
+  mail and invented phishing, must-not-be-other hard positives and boundary pairs, each with its
+  expected triage; `icm primer` writes the templates catalog and primer from the same registry.
+- **Correspondence** (`icm/mail/correspondence.py`, `icm/mail/handwritten.py`): all nine
+  subclasses as threads, typed and about a fifth by hand (lined paper, notecards, memo pads),
+  every field labelled by construction and verbatim.
+- **The balance set** (`configs/mailroom-balance.yaml`): correspondence at least 30 / 40 / 40 per
+  subclass and set, the other bin in every set, defective claim files; checked by
+  `icm coverage` floors in `scripts/check.sh`.
+
+What dojo must add to score these (the DFE agent, the `other` class, field admission for
+correspondence) is in `docs/handoff/`, with a draft ADR for the DFE.
+
 ## 7. Coverage map
 
 A dataset is specified as a distribution over these axes; the generator reports the

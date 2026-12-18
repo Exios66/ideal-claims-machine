@@ -20,7 +20,7 @@ and scan grades:
 |---|---|
 | Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
 | The mailroom's 17-field claim schema, checked against mailroom-dojo | Checkbox marks; a calibration against real scanned mail (phase 4 extras) |
-| Claim worlds for auto, property, liability, workers' comp, life and travel | Streams with unrelated mail interleaved (phase 5, next) |
+| Claim worlds for auto, property, liability, workers' comp, life and travel | Streams with unrelated mail interleaved; panning seeds in the core streams (phase 5, next) |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
 | Claim files: claim form, 20 attachment kinds, adjuster's report, letters | |
@@ -30,6 +30,8 @@ and scan grades:
 | Dev, calibration and held-out sets in dojo's split format, and coverage against its corpus | |
 | The Digital Forensics Expert's expected attachment triage and archive packages | |
 | The `other` bin: invoices, junk mail, hard positives, boundary pairs, triage, and the primer | |
+| Correspondence: all nine subclasses as threads, typed and handwritten | |
+| The balance set: correspondence 30 / 40 / 40 per subclass, the other bin, defective claim files | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 | Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
@@ -122,8 +124,11 @@ With the `render` extra (`pip install -e ".[render]"`, then `playwright install 
 `renditions: [text, pdf, png]` renders each document from the same layout as its text: the PDF
 states exactly the words of `doc_text`, in order, and every page carries a "synthetic test
 document" margin band drawn as an image, never as text. `icm gallery <dataset> --out <dir>`
-builds a browsable view of the claim files beside their routing and labels (`--pdfs` adds the
-PDFs and a contact sheet).
+builds a browsable view of every document beside its routing and labels (`--pdfs` adds the
+PDFs and a contact sheet): claim files, the other bin and correspondence, filtered by class,
+subclass, set, typed or handwritten and forensic flag, with each claim file's nested archive
+package (the claim form, its attachments with their flags and dispositions, the carrier's
+documents, the detached).
 
 ## Text grades
 
@@ -351,8 +356,22 @@ splits:
 `icm coverage <dataset> --baseline <runbook-v2 assignments.jsonl>` puts the generated documents
 beside the real corpus per class, subclass and set, with each field's evidence (the share
 valued, and the share of a label's most frequent value). `--floor N` and `--max-dominant X`
-make it exit 1 when a cell is short or one label value dominates. `configs/splits.yaml` is an
-example.
+make it exit 1 when a cell is short or one label value dominates; both can be given per class
+and set instead (`--floor correspondence/dev=30 --floor other=1 --max-dominant
+correspondence=0.9`, the most specific key winning). `configs/splits.yaml` is an example.
+
+### The balance set
+
+`configs/mailroom-balance.yaml` is the set written for the mailroom corpus's gaps (sets 3 : 4 : 4):
+
+| Stream | Per set (dev / calibration / held-out) |
+|---|---|
+| Correspondence | every subclass at least 30 / 40 / 40 documents, about a fifth handwritten; `urgency`'s top value 0.50 (corpus 0.884), `demand_amount` valued on 0.23 (corpus 0) |
+| The other bin | about 120 / 160 / 155 `other` documents, invoices first; 40–60 must-not-be-other and 20–40 boundary pairs per set |
+| Claim files | 300, about 3 in 10 with file defects for the DFE |
+
+`scripts/check.sh` checks its floors with `icm coverage`. Synthetic documents add to the corpus;
+they never replace real ones.
 
 ## Fill noise
 

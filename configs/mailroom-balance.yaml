@@ -1,0 +1,28 @@
+# The balance set: synthetic documents that fill the mailroom corpus's gaps in its core classes and
+# give the DFE its data, split into dev, calibration and a sealed held-out set (split icm-v1).
+# Synthetic documents add to the corpus; they never replace real ones.
+#
+#   correspondence  all nine subclasses at least 30 / 40 / 40 documents (dev / calibration / heldout),
+#                   about a fifth of letters, demands, memos and notes written by hand
+#   other           about 120 / 160 / 155 documents for the other bin, invoices the largest share,
+#                   plus about 40-60 must-not-be-other hard positives per set and every boundary pair
+#   claim files     with file defects (conflicting, stray, duplicate attachments) for the DFE
+#
+# The floors are checked by scripts/check.sh:
+#   icm coverage OUT --floor correspondence/dev=30 --floor correspondence/calibration=40 \
+#       --floor correspondence/heldout=40 --floor other=1 --max-dominant correspondence=0.9
+dataset_name: ideal-claims-mailroom-balance
+seed: 20261210
+as_of_date: 2026-12-01
+n_claims: 300
+lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1}
+file_defect_rate: 0.3
+correspondence_mail:
+  n_matters: 1100
+  handwritten_rate: 0.2
+other_mail:
+  n_matters: 600
+  hard_positive_rate: 0.27
+splits:
+  split_id: icm-v1
+  sets: {dev: 3, calibration: 4, heldout: 4}   # 30 / 40 / 40
