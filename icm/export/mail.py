@@ -18,6 +18,8 @@ from typing import Any
 
 from .. import __version__, splits
 from ..classes import spec_for
+from ..classes.registry import CORRESPONDENCE
+from ..classes.roles import CORRESPONDENCE_ROLE
 from ..config import GenConfig
 from ..mail import MailMatter
 from ..rng import substream
@@ -32,6 +34,11 @@ from .mailroom import (
     normalized_text_sha256,
     split_of,
 )
+
+
+def _role(doc_class: str, role: str) -> str:
+    """The role a row carries: the Hub's role for correspondence, else the label's own."""
+    return CORRESPONDENCE_ROLE if doc_class == CORRESPONDENCE.key else role
 
 
 def mail_split(cfg: GenConfig, matter: MailMatter) -> str:
@@ -138,7 +145,7 @@ def mail_rows(cfg: GenConfig, matter: MailMatter, noise: list[dict[str, Any]] | 
             "annotation_source": contract.SOURCE_CORPUS, "annotation_method": "synthetic", "annotation_model": "",
             "annotation_prompt_version": "", "annotation_confidence": "1.0", "annotation_reviewer": "",
             "annotation_timestamp": "", "matter_id": matter.matter_id, "matter_construction": "synthetic_constructed",
-            "group_id": matter.matter_id, "group_role": label.group_role, "thread_position": str(position),
+            "group_id": matter.matter_id, "group_role": _role(spec.key, label.group_role), "thread_position": str(position),
             "thread_size": str(len(matter.documents)), "thread_evidence": "", "relationships": [],
             "related_document_ids": [i for i in ids if i != doc_id],
         }
