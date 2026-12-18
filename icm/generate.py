@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from typing import Iterator
 
 from .config import GenConfig
-from .render import text as render
+from .render.layout import Doc
 from .rng import substream
 from .rules.engine import Decision, decide
 from .rules.rederive import rederive
 from .scenarios import defects
+from .templates import core as templates
 from .schema.labels import DocumentLabel
 from .schema.world import Claim, Defect
 from .world.sampler import sample_claim
@@ -22,6 +23,8 @@ class GeneratedClaim:
     decision: Decision
     defect: Defect | None
     documents: list[DocumentLabel]
+    #: The layout each document was rendered from, in the same order as ``documents``.
+    layouts: list[Doc]
 
 
 MAX_REDRAWS = 50
@@ -66,8 +69,9 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
     if not defect and decision.determination != "approved":
         raise AssertionError(f"{claim.claim_id}: clean claim was not approved: {decision.reasons}")
 
-    documents = [render.loss_notice(claim), render.determination_letter(claim, decision)]
-    return GeneratedClaim(claim=claim, decision=decision, defect=defect, documents=documents)
+    rendered = [templates.loss_notice(claim), templates.determination_letter(claim, decision)]
+    return GeneratedClaim(claim=claim, decision=decision, defect=defect,
+                          documents=[label for _, label in rendered], layouts=[doc for doc, _ in rendered])
 
 
 def generate(cfg: GenConfig) -> Iterator[GeneratedClaim]:

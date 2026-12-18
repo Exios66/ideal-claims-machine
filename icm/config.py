@@ -27,6 +27,9 @@ class GenConfig(BaseModel):
     defect_rate: float = Field(default=0.6, ge=0.0, le=1.0)
     #: Relative weight of each defect kind; empty means all kinds equally.
     defect_weights: dict[str, float] = {}
+    #: Renditions written for every document: "text" always; "pdf" adds the rendered PDF
+    #: (needs the ``render`` extra); "png" adds page images of the PDF (needs "pdf").
+    renditions: list[str] = ["text"]
 
     @field_validator("lob_weights")
     @classmethod
@@ -51,6 +54,14 @@ class GenConfig(BaseModel):
         if sum(v.values()) == math.inf:
             raise ValueError(f"defect_weights must have a finite total; got {v}")
         return v
+
+    @field_validator("renditions")
+    @classmethod
+    def _renditions(cls, v: list[str]) -> list[str]:
+        known = ("text", "pdf", "png")
+        if "text" not in v or set(v) - set(known) or ("png" in v and "pdf" not in v):
+            raise ValueError(f"renditions must include 'text', name only {known}, and 'png' needs 'pdf'; got {v}")
+        return [k for k in known if k in v]
 
 
 def _check_weights(name: str, weights: dict[str, float]) -> None:
