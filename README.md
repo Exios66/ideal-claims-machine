@@ -389,6 +389,66 @@ correspondence=0.9`, the most specific key winning). `configs/splits.yaml` is an
 `scripts/check.sh` checks its floors with `icm coverage`. Synthetic documents add to the corpus;
 they never replace real ones.
 
+## Releases
+
+A release is a generated set captured so that anyone can regenerate it and prove they got the same
+bytes. `releases/<name>/` holds its config, `release.json` and `DATASET_CARD.md`; the data itself is
+regenerated, not committed.
+
+```bash
+icm release build releases/ideal-claims-mailroom-v1/config.yaml \
+    --out out/releases/ideal-claims-mailroom-v1 --record releases/ideal-claims-mailroom-v1 \
+    --dojo ../mailroom-dojo --licence CC-BY-4.0
+icm release verify releases/ideal-claims-mailroom-v1/release.json             # data: text only, any machine
+icm release verify releases/ideal-claims-mailroom-v1/release.json --renders   # and the PDFs
+icm release verify releases/ideal-claims-mailroom-v1/release.json --data DIR  # a copy you already have
+icm release pack out/releases/ideal-claims-mailroom-v1 --dest out/packed     # archives for publishing
+```
+
+`build` refuses uncommitted changes under `icm/` (or `pyproject.toml`) and a dataset `icm audit`
+faults. It records the generator's commit and the tree of `icm/`, the config text and its sha256,
+the Python, Playwright, Chromium, pypdfium2, pypdf and Pillow versions, the mailroom contract pin,
+the licence (`--licence`, an SPDX identifier; none is granted without it), every file's sha256 and
+size, counts per class, subclass and set, and two digests:
+
+- **data** (rows, labels, claims, expectations, set assignments): these depend only on the
+  generator and the config, so a text-only regeneration on any machine reproduces them exactly;
+- **renderer-dependent** (PDFs, claim files, `renditions.jsonl`, the page ranges in
+  `bundles.jsonl`, and `manifest.json`, which hashes them): these also need the same Chromium.
+  In a scanned set (an image grade other than Q1) every file is renderer-dependent, since its text
+  is OCR; a set with fill noise or a scanned grade is always verified with its renders.
+
+`--dojo <mailroom-dojo checkout>` also imports the set with dojo's own Hub importer and role parser
+(single documents and claim packages; every field parsed, every text verified, every role placed),
+scores every document's and package's ground truth, fed back as the answer, with dojo's scorer
+(1.0 with every value verified, on the full profile and on the class's core schema), lists the
+subclasses dojo's profile does not know yet, and records that commit as `validated_against`. Nothing reads the clock: two builds of one commit
+and config write the same `release.json`. A release is regenerated from its own commit
+(`git checkout <commit>`); later generator changes may change its bytes, and `scripts/check.sh`
+says whether the current generator still reproduces each release.
+
+`pack` writes `<name>-data.tar.gz` (the data files, `release.json`, the card and `config.yaml`),
+`<name>-renders.tar.gz` (the renderer-dependent files) and `SHA256SUMS`. The archives are
+reproducible: sorted members, zero times and owners, and a gzip header with no name or time.
+`verify --data` on an unpacked data archive checks the data; unpack both for the whole set.
+
+`scripts/publish-release.sh <name>` publishes a committed release as a GitHub release of the same
+name, from your own machine with `gh` signed in (a cloud session may not create releases). From a
+clean, pushed checkout whose `icm/` is the release's, it regenerates the set, checks every file
+against `releases/<name>/release.json`, packs, creates the release with the archives,
+`SHA256SUMS` and `releases/<name>/RELEASE_NOTES.md`, and downloads each asset back to check it.
+If your Chromium draws other PDF bytes it stops and says so; `--data-only` then publishes the data
+archive alone, which is the same on every machine.
+
+| Release | What | Documents | Data digest |
+|---|---|---|---|
+| [`ideal-claims-mailroom-v1`](releases/ideal-claims-mailroom-v1/DATASET_CARD.md) | the balance set with PDFs, split `icm-v1`, CC BY 4.0 | 4,091: 1,811 in 300 claim files, 1,626 correspondence, 654 `other` | `de8df2cb2200…` |
+
+Its data is 34 MB and regenerates in seconds; with its PDFs it is about 490 MB and takes about two
+minutes. It was validated against mailroom-dojo `staging` (`e69dd93`), and its perfect answers also
+score 1.0 under the pinned `159500e`. It is published as a GitHub release of the same name: the two
+archives and `SHA256SUMS`.
+
 ## Fill noise
 
 `fill_noise_rate` (needs the `pdf` rendition) is the chance that a document the claimant sent

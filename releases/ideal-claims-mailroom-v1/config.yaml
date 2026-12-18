@@ -1,0 +1,33 @@
+# Release ideal-claims-mailroom-v1: the balance set (configs/mailroom-balance.yaml, same seed and
+# draws), captured with its PDFs and hashed so it can be regenerated and checked byte for byte:
+#
+#   icm release build releases/ideal-claims-mailroom-v1/config.yaml --out out/releases/ideal-claims-mailroom-v1 \
+#       --record releases/ideal-claims-mailroom-v1
+#   icm release verify releases/ideal-claims-mailroom-v1/release.json             # data, text only
+#   icm release verify releases/ideal-claims-mailroom-v1/release.json --renders   # and the PDFs
+#
+#   claims          300 claim files across all six lines, with file defects and foreign documents
+#   correspondence  all nine subclasses at least 30 / 40 / 40 (dev / calibration / heldout), a fifth by hand
+#   other           the other bin: invoices first, junk mail, hard positives and boundary pairs
+#   sets            split icm-v1, the held-out set sealed (never regenerated under this split id)
+#
+# Page images are not part of the release: --renditions text,pdf,png with this config draws them
+# from the same PDFs, and every data file stays the same.
+dataset_name: ideal-claims-mailroom-v1
+seed: 20261210
+as_of_date: 2026-12-01
+n_claims: 300
+lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1}
+renditions: [text, pdf]
+file_defect_rate: 0.3
+foreign_document_rate: 0.15
+correspondence_mail:
+  n_matters: 1100
+  handwritten_rate: 0.2
+  panning_seed_rate: 0.15
+other_mail:
+  n_matters: 600
+  hard_positive_rate: 0.27
+splits:
+  split_id: icm-v1
+  sets: {dev: 3, calibration: 4, heldout: 4}

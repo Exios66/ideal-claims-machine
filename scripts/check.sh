@@ -6,6 +6,9 @@
 #   apt-get install tesseract-ocr          # scanned image grades
 #   ICM_MAILROOM_DOJO_SRC=<mailroom-dojo checkout at contract.MAILROOM_DOJO_COMMIT>  # dojo checks
 #
+# Without a dojo checkout (ICM_MAILROOM_DOJO_SRC, or ../mailroom-dojo) the dojo tests skip, so the
+# check refuses to run rather than pass without them; ICM_SKIP_DOJO=1 runs it without them anyway.
+#
 # Each check generates a dataset twice and diffs the outputs (determinism), then audits it.
 set -euo pipefail
 out="${1:-out/check}"
@@ -27,6 +30,15 @@ have=$(ruff --version | cut -d' ' -f2)
 ruff check icm tests scripts
 
 echo "== tests"
+dojo="${ICM_MAILROOM_DOJO_SRC:-$(dirname "$PWD")/mailroom-dojo}"
+if [ ! -f "$dojo/config/clients/mailroom-dataset/profile.yaml" ]; then
+  if [ "${ICM_SKIP_DOJO:-}" = 1 ]; then
+    echo "ICM_SKIP_DOJO=1: no mailroom-dojo checkout, its tests will skip"
+  else
+    echo "no mailroom-dojo checkout at $dojo: set ICM_MAILROOM_DOJO_SRC, or ICM_SKIP_DOJO=1 to skip its tests"
+    exit 1
+  fi
+fi
 pytest -rs
 
 echo "== smoke set: deterministic, conforms, exports to the Hub layout"
@@ -96,6 +108,19 @@ twice paper-q3 --config configs/smoke.yaml --n-claims 3 --renditions text,pdf,pn
 echo "== scanned grades: deterministic, conform"
 for grade in Q3 Q5; do
   twice "$grade" --config configs/smoke.yaml --n-claims 4 --renditions text,pdf,png --image-grade "$grade"
+done
+
+echo "== releases: a small one builds and regenerates exactly; does this generator still reproduce each committed release?"
+icm release build tests/data/release-smoke.yaml --out "$out/release-smoke" --allow-dirty >/dev/null
+icm release verify "$out/release-smoke/release.json" >/dev/null
+icm release verify "$out/release-smoke/release.json" --data "$out/release-smoke" >/dev/null
+for rel in releases/*/release.json; do
+  [ -e "$rel" ] || continue
+  if icm release verify "$rel" >"$out/$(basename "$(dirname "$rel")").verify.json"; then
+    echo "   $rel: the data regenerates exactly"
+  else  # not a failure: a release is regenerated from its own commit, named in release.json
+    echo "   $rel: this generator no longer reproduces its data (regenerate it from its commit; see the report in $out)"
+  fi
 done
 
 echo "all checks passed"

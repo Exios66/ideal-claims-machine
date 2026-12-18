@@ -1,0 +1,12 @@
+# A small release for tests/test_release.py and scripts/check.sh: every stream, a few of each.
+dataset_name: icm-release-test
+seed: 20261207
+as_of_date: 2026-12-01
+n_claims: 6
+lob_weights: {auto: 1, life: 1, travel: 1}
+file_defect_rate: 0.3
+foreign_document_rate: 0.3
+require_coverage: {}
+correspondence_mail: {n_matters: 12, handwritten_rate: 0.2, panning_seed_rate: 0.3}
+other_mail: {n_matters: 8}
+splits: {split_id: icm-test}

@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .scenarios.defects import REGISTRY
+from .scenarios.defects import MIN_DEDUCTIBLE_CENTS, REGISTRY
 from .splits import SplitConfig
 from .world.reference import LINES
 from .world.sampler import MAX_CLAIMS
@@ -209,6 +209,19 @@ class GenConfig(BaseModel):
             # A text grade is damage done to the extracted text, not to the paper: the PDF of a
             # document would no longer state its doc_text. Render PDFs and images at T0.
             raise ValueError(f"text_grade {self.text_grade} degrades the text only; render pdf and png at T0")
+        return self
+
+    @model_validator(mode="after")
+    def _defects_fit_the_lines(self) -> GenConfig:
+        # A below-deductible defect needs a deductible to fall under: a config whose only defect
+        # is that one, on lines with no deductible (life), could never draw a claim to put it on.
+        # A claim is redrawn on its own line, so every selected line must offer one.
+        kinds = {k for k in REGISTRY if not self.defect_weights or self.defect_weights.get(k, 0) > 0}
+        bare = sorted(k for k, w in self.lob_weights.items()
+                      if w > 0 and all(d * 100 < MIN_DEDUCTIBLE_CENTS for d in LINES[k].deductibles))
+        if self.defect_rate and kinds == {"below_deductible"} and bare:
+            raise ValueError(f"defect_weights selects only below_deductible, but {bare} has no deductible "
+                             "to fall under; add another defect kind or leave that line out")
         return self
 
     @field_validator("renditions")

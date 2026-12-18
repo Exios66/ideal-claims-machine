@@ -98,7 +98,8 @@ def degrade_mail(cfg: GenConfig, matter: MailMatter) -> tuple[MailMatter, list[d
     docs, records = [], []
     for position, doc in enumerate(matter.documents):
         rng = substream(cfg.seed, "text-noise", cfg.text_grade, matter.stream, matter.index, position)
-        noisy, record = apply_grade(doc.label, cfg.text_grade, rng, cfg.as_of_date.isoformat())
+        noisy, record = apply_grade(doc.label, cfg.text_grade, rng, cfg.as_of_date.isoformat(),
+                                    spec_for(doc.doc_class).core_fields)
         docs.append(replace(doc, label=noisy))
         records.append(record)
     return replace(matter, documents=docs), records
@@ -110,7 +111,8 @@ def scan_mail(matter: MailMatter, records: list[dict[str, Any]]) -> tuple[MailMa
 
     docs, notes = [], []
     for doc, record in zip(matter.documents, records):
-        scanned, note = relabel(doc.label, align(doc.label.doc_text, record.pop("_ocr"), record["image_noise"]))
+        scanned, note = relabel(doc.label, align(doc.label.doc_text, record.pop("_ocr"), record["image_noise"]),
+                                spec_for(doc.doc_class).core_fields)
         docs.append(replace(doc, label=scanned))
         notes.append(note)
     return replace(matter, documents=docs), notes

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,11 @@ def audit(dataset_dir: str | Path) -> list[str]:
     extended = {r["filename"]: r for r in _read(root / "extended.jsonl")} if (root / "extended.jsonl").exists() else {}
     labels = {name: r["fields"] for name, r in extended.items()}
     written = {name: r.get("content_noise", {}).get("fields", {}) for name, r in extended.items()}
+    # Text noise and OCR damage what was printed ("examp1e.com"), so the check reads clean text only:
+    # a noisy set is checked through the clean set of the same config, which prints the same values.
+    generated = manifest.get("config", {})
+    if generated.get("text_grade", "T0") == "T0" and generated.get("image_grade", "Q1") == "Q1":
+        findings += audit_fiction(default_rows)
     by_matter = _audit_rows(truth, default, findings, labels, written)
     for name, record in extended.items():
         text = default.get(name, {}).get("doc_text", "")
@@ -282,6 +288,8 @@ def _audit_class_row(row: dict[str, Any], text: str, findings: list[str], labels
         findings.append(where + "split does not follow the md5(filename) rule")
     if row["content_sha256"] != mailroom.content_sha256(text):
         findings.append(where + "content_sha256 does not match the text")
+    if row["normalized_text_sha256"] != mailroom.normalized_text_sha256(text):
+        findings.append(where + "normalized_text_sha256 does not match the text")
     spec = REGISTRY.get(row["expected"])
     if spec is None:
         findings.append(where + f"expected class {row['expected']!r} has no class spec")
@@ -296,11 +304,22 @@ def _audit_class_row(row: dict[str, Any], text: str, findings: list[str], labels
     if row.get("review_expected") == "true" and not row.get("review_reason"):
         findings.append(where + "routed to review without a review_reason")
     gt = row["gt_fields"]
-    presence = json.loads(gt["gt_presence"])
+    try:
+        presence = json.loads(gt["gt_presence"])
+        native = decode_fields(gt, dict(spec.field_types))
+    except (KeyError, TypeError, ValueError) as err:
+        findings.append(where + f"gt_fields do not decode: {err}")
+        return
+    if not isinstance(presence, dict):
+        findings.append(where + "gt_presence is not a mapping of field to code")
+        return
     if set(presence) != set(spec.field_types):
         findings.append(where + f"gt_presence does not name exactly the fields of {spec.key}")
-    native = decode_fields(gt, dict(spec.field_types))
     status = {f: l.get("status", "clear") for f, l in labels.items()}
+    # A class's core fields, as for claims: one that noise left unreadable sends the document to review.
+    lost_core = [f for f in spec.core_fields if status.get(f) in UNSCORED_STATUSES]
+    if lost_core and (row.get("review_expected"), row.get("expected_stage")) != ("true", "review"):
+        findings.append(where + f"core fields {lost_core} are unreadable but the document is not routed to review")
     for field, kind in spec.field_types.items():
         value, code = native[field], presence.get(field)
         unscored = status.get(field) in UNSCORED_STATUSES
@@ -316,7 +335,9 @@ def _audit_class_row(row: dict[str, Any], text: str, findings: list[str], labels
             findings.append(where + f"{field} value {value!r} is outside its vocabulary")
         if kind in VERBATIM_TYPES and str(value) not in text:
             findings.append(where + f"{field} value {value!r} is not in the text verbatim")
-        if kind == "money" and mailroom_money(float(value)) not in text:
+        if kind == "money" and not _is_number(value):
+            findings.append(where + f"{field} amount {value!r} is not a number")
+        elif kind == "money" and mailroom_money(float(value)) not in text:
             findings.append(where + f"{field} amount {value} is not printed in the text")
         if field in VERBATIM_LIST_FIELDS:
             missing = [v for v in value if v not in text]
@@ -324,6 +345,43 @@ def _audit_class_row(row: dict[str, Any], text: str, findings: list[str], labels
                 findings.append(where + f"{field} entry {missing[0][:40]!r} is not in the text verbatim")
     if row["expected_subclass"] != native.get("other_kind", row["expected_subclass"]):
         findings.append(where + "the subclass of an other document must be its other_kind")
+
+
+def _is_number(value: Any) -> bool:
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+#: Hosts reserved for documentation and testing (RFC 2606, RFC 6761): the only ones a document may name.
+RESERVED_HOSTS = ("example.com", "example.org", "example.net")
+RESERVED_SUFFIXES = (".example", ".test", ".invalid", ".example.com", ".example.org", ".example.net")
+PHONE = re.compile(r"\(\d{3}\) \d{3}-\d{4}|\b\d{3}[-.]\d{3}[-.]\d{4}\b")
+MAIL_HOST = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+URL_HOST = re.compile(r"\b(?:https?://|www\.)([\w-]+(?:\.[\w-]+)+)")
+
+
+def _reserved(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return host in RESERVED_HOSTS or host.endswith(RESERVED_SUFFIXES)
+
+
+def audit_fiction(rows: list[dict[str, Any]]) -> list[str]:
+    """Nothing a document prints reaches a real person or place on the network: every phone
+    number is in the range reserved for fiction (555-0100 to 555-0199) and every mail address and
+    link names a reserved domain."""
+    findings: list[str] = []
+    for row in rows:
+        text, where = row["doc_text"], f"{row['filename']}: "
+        for phone in PHONE.findall(text):
+            if not re.search(r"555[-.]01\d\d$", phone):
+                findings.append(where + f"phone number {phone} is not in the 555-0100 to 555-0199 range")
+        for host in (*MAIL_HOST.findall(text), *URL_HOST.findall(text)):
+            if not _reserved(host):
+                findings.append(where + f"{host} is not a reserved domain")
+    return findings
 
 
 def mailroom_money(amount: float) -> str:
@@ -409,6 +467,9 @@ def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dic
     _audit_rows(bundle_truth, bundle_default, findings, {r["filename"]: r["fields"] for r in records})
 
     truth = {r["filename"]: r for r in bundle_truth}
+    composed = {r["filename"] for r in records}
+    findings += [f"{name}: bundle row without a composition record in bundles.jsonl"
+                 for name in sorted(set(truth) - composed)]
     for record in records:
         name = record["filename"]
         where = f"{name}: "
@@ -440,7 +501,9 @@ def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dic
             for (start, end), printed in zip(label["spans"], label["as_printed"]):
                 if text[start:end] != printed:
                     findings.append(where + f"{field} span does not hold its printed value")
-        if "pdf" in record:
+        if "pdf" in record and not (root / record["pdf"]["path"]).is_file():
+            findings.append(where + "bundle pdf is missing")
+        elif "pdf" in record:
             data = (root / record["pdf"]["path"]).read_bytes()
             if hashlib.sha256(data).hexdigest() != record["pdf"]["sha256"]:
                 findings.append(where + "bundle pdf sha256 differs from bundles.jsonl")
@@ -487,6 +550,14 @@ def audit_experiment_sets(root: Path, manifest: dict[str, Any], truth: list[dict
     if {k: v for k, v in counted.items() if v} != {k: v for k, v in source["sizes"].items() if v}:
         findings.append(f"split set sizes {counted} differ from the source manifest {source['sizes']}")
     findings += [f"{m}: split across experiment sets {sorted(s)}" for m, s in sorted(matters.items()) if len(s) > 1]
+    # The sets hold the matters the config drew, stream by stream: none lost, none added. A
+    # foreign document is a matter of its own inside a claim's envelope, drawn with the claim.
+    by_stream = source.get("matters_by_stream") or {"claims": source["matters"]}
+    for stream, prefix in (("claims", "ICM-MATTER-"), ("correspondence", "ICM-CORR-"), ("other", "ICM-OTHER-")):
+        want = {name: n for name, n in by_stream.get(stream, {}).items() if n}
+        have = dict(Counter(next(iter(s)) for m, s in matters.items() if m.startswith(prefix) and len(s) == 1))
+        if have != want:
+            findings.append(f"split sets hold {have} {stream} matters; the config drew {want}")
     for row in truth:
         assigned = by_id.get(row["document_id"], {}).get("set")
         if assigned != extended.get(row["filename"], {}).get("set"):

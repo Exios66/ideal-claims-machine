@@ -52,8 +52,9 @@ def font_faces() -> str:
     )
 
 
-def plan(role: str, received: date, rng: random.Random) -> dict[str, Any]:
-    """How one paper document was filled and received."""
+def plan(role: str, received: date, rng: random.Random, *, heldout: bool = False) -> dict[str, Any]:
+    """How one paper document was filled and received. Only a held-out page is written in the
+    held-out hand."""
     p: dict[str, Any] = {
         "stamp": {"ink": rng.choice(list(STAMP_INKS)), "angle": round(rng.uniform(-9, 9), 1),
                   "date": (received + timedelta(days=rng.randint(1, 4))).isoformat(),
@@ -61,7 +62,7 @@ def plan(role: str, received: date, rng: random.Random) -> dict[str, Any]:
                   "seed": rng.getrandbits(32)},
     }
     if role in WRITTEN:
-        hand = rng.choice(list(HANDS))
+        hand = rng.choice(sorted(HANDS) if heldout else sorted(h for h in HANDS if h != HELDOUT_HAND))
         p["hand"] = {"font": hand, "ink": rng.choice(list(INKS)), "scale": round(HANDS[hand][1] * rng.uniform(0.95, 1.08), 3),
                      "drift_x": round(rng.uniform(-2, 6), 1), "drift_y": round(rng.uniform(-2, 2), 1),
                      "whole": role == "cover_letter"}

@@ -11,13 +11,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Self
 
 from .. import __version__
 from .layout import Doc
-from .skins import Skin
+from .skins import Skin, redraws
 from .to_html import render_body, skin_css
 
 ASSETS = Path(__file__).parent / "assets"
@@ -136,6 +137,29 @@ def pdf_text(data: bytes) -> list[str]:
         return [page.get_textpage().get_text_range() for page in pdf]
     finally:
         pdf.close()
+
+
+def draw_legibly(draw: Callable[[Skin], bytes], skin: Skin, expected: str,
+                 read: Callable[[bytes], list[str]] | None = None) -> tuple[bytes, Skin]:
+    """Draw a document with ``skin`` and check that a PDF reader (pdfium) reads back exactly the
+    words of ``expected``, in order: what ``icm audit`` requires of every PDF.
+
+    Chromium writes each glyph as its own text object, and pdfium decides where lines and words
+    break; at a few font sizes and glyph runs it reads a line one character per line, or breaks a
+    word. The page looks right, but its text layer would contradict the labels. Such a page is
+    redrawn with the skin's per-document choices varied (``skins.redraws``) until one reads back;
+    if none does, the first drawing is kept and the audit reports it. Deterministic: the same
+    document always takes the same skin."""
+    read = read or pdf_text
+    words = expected.split()
+    first = None
+    for candidate in redraws(skin):
+        pdf = draw(candidate)
+        if " ".join(read(pdf)).split() == words:
+            return pdf, candidate
+        first = first or (pdf, candidate)
+    assert first is not None
+    return first
 
 
 class PdfRenderer:

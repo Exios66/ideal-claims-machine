@@ -6,7 +6,8 @@ never depend on the skin.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 
 from ..rng import substream
 
@@ -56,6 +57,20 @@ def pick_skin(seed: int, carrier: str, index: int, doc_kind: str, heldout: bool 
         form_style=doc.choice(("boxed", "ruled")), heading_style=doc.choice(("bar", "rule")),
         density=doc.choice(("regular", "regular", "compact")),
     )
+
+
+def redraws(skin: Skin) -> Iterator[Skin]:
+    """``skin``, then the same skin with its per-document choices varied (density first, then
+    heading and form style), for a page a PDF reader misreads (``icm.render.to_pdf.draw_legibly``).
+    The carrier's identity (palette, mark, house font, letterhead) never changes."""
+    seen = []
+    for form in (skin.form_style, *{"boxed", "ruled"} - {skin.form_style}):
+        for heading in (skin.heading_style, *{"bar", "rule"} - {skin.heading_style}):
+            for density in (skin.density, *{"regular", "compact"} - {skin.density}):
+                candidate = replace(skin, density=density, heading_style=heading, form_style=form)
+                if candidate not in seen:
+                    seen.append(candidate)
+                    yield candidate
 
 
 def mark_svg(skin: Skin, size: int = 34) -> str:
