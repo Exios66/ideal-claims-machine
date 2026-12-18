@@ -28,6 +28,7 @@ and scan grades:
 | Every document as text, PDF and page images, labelled by construction | |
 | Coverage per axis, with required values that fail a run when empty | |
 | Dev, calibration and held-out sets in dojo's split format, and coverage against its corpus | |
+| The Digital Forensics Expert's expected attachment triage and archive packages | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 | Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
@@ -59,6 +60,9 @@ always produces the same bytes, and claim number 17 is the same claim in a run o
 | `manifest.json` | Config, versions, file hashes, split counts, label completeness, coverage per axis |
 | `renditions.jsonl`, `pdf/`, `pages/` | With `renditions: [text, pdf, png]`: each document's PDF and page images, with hashes |
 | `bundles_default.jsonl`, `bundles_ground_truth.jsonl`, `bundles.jsonl`, `claim_files/` | Claim packages: all of a claim's documents as one input (below) |
+| `dfe.jsonl` | The Digital Forensics Expert's expected triage of every attachment: kind, key facts, flags, disposition (below) |
+| `packages.jsonl` | One archive package per claim file: the claim form as parent, its attachments nested under it |
+| `splits/<split_id>/` | With `splits`: the dev, calibration and held-out assignments in dojo's split format |
 
 ## Claim files
 
@@ -204,6 +208,40 @@ A package holding a conflicting or stray document goes to review as `boss_confli
 two documents of a package disagree with no majority, the field is ambiguous (unscored). Each
 defect is registered in `file_defects.jsonl` and on the documents it touched
 (`extended.jsonl`, `file_defect`).
+
+## Attachment triage (the Digital Forensics Expert)
+
+A claim file carries far more than a claim form: police and fire reports, estimates, bills,
+statements, court papers. The Digital Forensics Expert (DFE), a proposed mailroom-dojo agent,
+assists the insurance claims specialist with them. `dfe.jsonl` is what it is expected to report,
+one row per attachment:
+
+- `attachment_kind`: one of the 20 attachment kinds.
+- `key_facts`: each with `name`, `value`, `type`, `importance` (`core` or `supporting`),
+  `supports` (the claim field it bears on: a police report's date supports `date_of_loss`, an
+  estimate's total supports `claimed_amount`), and `spans` and `as_printed`, verbatim in the
+  attachment's `doc_text`. They come from two places: the claim fields the attachment prints,
+  and the attachment's own facts (report and case numbers, officers, providers, courts, totals;
+  the table is `icm/classes/attachment.py`). Text or scan noise that destroys a fact moves it
+  to `facts_not_legible`; nothing is expected that the page no longer shows.
+- `relation`: the claim it belongs to and its place in the file.
+- `flags` and `disposition`, from the claim-file defects:
+
+  | Defect | Flags | Disposition |
+  |---|---|---|
+  | conflicting attachment | `date_conflict`, `identity_conflict` or `amount_conflict` | `review` |
+  | stray attachment | `stray` (and the claim it belongs to) | `detach` |
+  | duplicate attachment | `duplicate` (and `duplicate_of`) | `drop_duplicate` |
+  | none | | `keep` |
+
+`packages.jsonl` is the archive package the archivist should store for each claim file: the
+claim form as the parent with its fields, the attachments nested under it with the claim fields
+each supports, the cover letter, the carrier's documents, and what was detached. It places
+every document of the file exactly once, the same documents as the `claim_file` bundle.
+
+The proposed `attachment/core.v1` schema (`attachment_kind`, `key_facts`, `flags`,
+`disposition`) scores every expected answer 1.0 under dojo's own scorer, with every fact
+verified in the text (`tests/test_mailroom_dojo.py`).
 
 ## Experiment sets
 

@@ -24,6 +24,7 @@ from ..noise.text import REVIEW_CAUSE
 from ..scenarios import file_defects
 from ..schema import contract
 from ..schema.labels import DocumentLabel
+from . import dfe
 
 #: The class every claim-file document is routed as.
 CLAIM = spec_for(contract.DOC_TYPE)
@@ -444,7 +445,7 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    keys = ["default", "ground_truth", "extended", "claims", "defects"]
+    keys = ["default", "ground_truth", "extended", "claims", "defects", "dfe", "packages"]
     if cfg.file_defect_rate:
         keys.append("file_defects")
     if cfg.bundles:
@@ -487,7 +488,14 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
             rows = rows_for(cfg, gen, noise)
         if records is not None:
             lines["renditions"].extend(_dump(r) for r in records)
-        for bundle in bundle_rows_for(cfg, gen, rows, records, out):
+        bundles = bundle_rows_for(cfg, gen, rows, records, out)
+        claim_file = [b["ground_truth"]["document_id"] for b in bundles if b["ground_truth"]["group_role"] == "claim_file"]
+        attachments, package = dfe.expectations(
+            gen.claim, gen.documents, gen.layouts or [None] * len(gen.documents),
+            gen.file or [{} for _ in gen.documents], rows, claim_file[0] if claim_file else None)
+        lines["dfe"].extend(_dump(r) for r in attachments)
+        lines["packages"].append(_dump(package))
+        for bundle in bundles:
             lines["bundles_default"].append(_dump(bundle["default"]))
             lines["bundles_ground_truth"].append(_dump(bundle["ground_truth"]))
             lines["bundles"].append(_dump(bundle["composition"]))
