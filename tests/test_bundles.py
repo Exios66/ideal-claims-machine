@@ -7,7 +7,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.bundles import SEPARATOR, SUBMISSION_ROLES

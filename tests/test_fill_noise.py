@@ -8,16 +8,15 @@ import random
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.noise import fill, image
+from pydantic import ValidationError
 
 playwright = pytest.importorskip("playwright.sync_api", reason="the render extra is not installed")
 
-from .test_render import _browser_available  # noqa: E402
+from .test_render import _browser_available
 
 pytestmark = pytest.mark.skipif(not _browser_available(), reason="no Chromium for Playwright")
 

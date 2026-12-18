@@ -9,14 +9,13 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm import splits
 from icm.audit.contract import audit
 from icm.classes import REGISTRY, spec_for
 from icm.config import GenConfig
 from icm.export.mailroom import split_of, write_dataset
 from icm.render import skins
+from pydantic import ValidationError
 
 from .conftest import LOBS
 

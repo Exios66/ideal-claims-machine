@@ -5,12 +5,11 @@ import json
 from pathlib import Path
 
 import pytest
-
+from icm import generate as generate_mod
 from icm.audit.contract import audit
 from icm.cli import main
 from icm.config import GenConfig, load_config
 from icm.export.mailroom import decode_gt_fields, write_dataset
-from icm import generate as generate_mod
 from icm.generate import generate_claim
 from icm.schema import contract
 from icm.schema.extraction import ClaimExtraction

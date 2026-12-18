@@ -10,7 +10,9 @@ requires-python = ">=3.11"
 dependencies = ["pydantic>=2.6", "pyyaml>=6", "markupsafe>=2.1"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "hypothesis>=6"]
+# ruff is pinned: its default rule set changes between releases, and scripts/check.sh lints with
+# exactly this version (it refuses another), so a ruff upgrade cannot silently widen the gate.
+dev = ["pytest>=8", "hypothesis>=6", "ruff==0.16.9"]
 # PDF and page-image renditions. Pinned: PDF and PNG bytes depend on these exact builds
 # (Playwright pins the Chromium build; run `playwright install chromium` after installing).
 # Scanned image grades (image_grade Q2-Q5) also need the tesseract binary (tesseract-ocr), whose
@@ -32,3 +34,9 @@ icm = ["render/fonts/*", "render/assets/*", "gallery/assets/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+# ruff's default rules at the pinned version (see the dev extra); scripts/check.sh runs it first.
+target-version = "py311"
+line-length = 120
+src = ["icm", "tests"]

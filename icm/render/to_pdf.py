@@ -13,6 +13,7 @@ import hashlib
 import io
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
 from .. import __version__
 from .layout import Doc
@@ -140,7 +141,7 @@ def pdf_text(data: bytes) -> list[str]:
 class PdfRenderer:
     """One headless Chromium for many documents. Use as a context manager."""
 
-    def __enter__(self) -> "PdfRenderer":
+    def __enter__(self) -> Self:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as exc:  # pragma: no cover - environment dependent

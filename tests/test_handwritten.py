@@ -9,8 +9,6 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm import splits
 from icm.audit.contract import audit
 from icm.classes.registry import CORRESPONDENCE
@@ -20,6 +18,7 @@ from icm.export.mailroom import write_dataset
 from icm.mail import handwritten
 from icm.mail.correspondence import generate_correspondence
 from icm.noise.fill import HANDS, HELDOUT_HAND
+from pydantic import ValidationError
 
 SETS = splits.SplitConfig(split_id="icm-test")
 

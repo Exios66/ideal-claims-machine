@@ -19,9 +19,9 @@ held-out score measures layouts no dev or calibration document showed.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Callable, Iterator
 
 from ..classes.registry import OTHER, OTHER_KINDS
 from ..render.layout import Doc, F, bullet, kv

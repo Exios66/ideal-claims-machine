@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Iterator
 
 from .config import GenConfig
+from .packet.plan import plan_claim_file
 from .render.layout import Doc
 from .rng import substream
 from .rules.engine import Decision, decide
 from .rules.rederive import rederive
 from .scenarios import defects
-from .packet.plan import plan_claim_file
 from .schema.labels import DocumentLabel
 from .schema.world import Claim, Defect
 from .world.sampler import sample_claim

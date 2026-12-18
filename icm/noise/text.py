@@ -70,7 +70,7 @@ class Line:
     end: int | None = -1
 
     @classmethod
-    def inserted(cls, text: str) -> "Line":
+    def inserted(cls, text: str) -> Line:
         return cls(list(text), [-1] * len(text), -1)
 
     def text(self) -> str:

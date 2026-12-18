@@ -9,7 +9,6 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-
 from icm.audit.balance import coverage, floor_of, parse_floors
 from icm.audit.contract import audit
 from icm.classes.registry import CORRESPONDENCE_SUBCLASSES

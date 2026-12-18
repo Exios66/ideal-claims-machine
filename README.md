@@ -443,8 +443,13 @@ contract, the packet planner's rules and the labels on every document kind, cove
 the `render` extra) the PDF and page-image renditions.
 
 This repository does not use GitHub Actions. `scripts/check.sh` runs the full verification
-locally: the test suite, then the smoke, phase 3, text-grade, rendered-sample and scanned-grade
+locally: the linter first, then the test suite, then the smoke, phase 3, text-grade, rendered-sample and scanned-grade
 sets, each generated twice, diffed for byte-identical output and audited.
+
+The linter is ruff with its default rules, configured in `pyproject.toml` and pinned in the `dev`
+extra. Run `ruff check icm tests scripts` before committing: the check refuses a different ruff
+version, because the default rule set changes between releases, and fails on any finding, so no
+backlog of unlinted code builds up.
 
 ### Checked against mailroom-dojo
 

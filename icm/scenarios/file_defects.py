@@ -75,9 +75,9 @@ def _conflict(layouts, documents, content_records, flags, positions, rng):
         doc, label = layouts[i], documents[i]
         for name, kind in CONFLICT_FIELDS.items():
             field = label.fields[name]
-            if field.presence == "populated" and field.status == "clear" and field.as_printed:
-                if content._occurrences(doc, name, field.as_printed[0]):
-                    options.append((i, name, kind))
+            if (field.presence == "populated" and field.status == "clear" and field.as_printed
+                    and content._occurrences(doc, name, field.as_printed[0])):
+                options.append((i, name, kind))
     if not options:
         return None
     i, name, kind = rng.choice(options)
@@ -103,9 +103,9 @@ def _conflict(layouts, documents, content_records, flags, positions, rng):
 
 
 def _stray(cfg, claim, layouts, documents, content_records, flags, positions, rng):
+    from ..rng import substream
     from ..templates.library import ALL
     from ..world.sampler import sample_claim
-    from ..rng import substream
 
     other = sample_claim(substream(cfg.seed, "stray-claim", claim.index), STRAY_BASE - claim.index, claim.lob,
                          cfg.as_of_date)

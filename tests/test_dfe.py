@@ -9,7 +9,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-
 from icm.audit.contract import audit
 from icm.classes import attachment as spec
 from icm.config import GenConfig

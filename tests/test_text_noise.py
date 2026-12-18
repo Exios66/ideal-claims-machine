@@ -10,14 +10,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.generate import generate_claim
 from icm.noise import text as noise
 from icm.schema import contract
+from pydantic import ValidationError
 
 from .conftest import LOBS
 

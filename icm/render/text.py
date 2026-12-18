@@ -32,12 +32,12 @@ class TextBuilder:
         self.spans: dict[str, list[tuple[int, int]]] = {}
         self.printed: dict[str, list[str]] = {}
 
-    def add(self, text: str) -> "TextBuilder":
+    def add(self, text: str) -> TextBuilder:
         self._parts.append(text)
         self._length += len(text)
         return self
 
-    def field(self, name: str, text: str) -> "TextBuilder":
+    def field(self, name: str, text: str) -> TextBuilder:
         """Append ``text`` and record it as a printed occurrence of field ``name``."""
         self.spans.setdefault(name, []).append((self._length, self._length + len(text)))
         self.printed.setdefault(name, []).append(text)
@@ -47,13 +47,13 @@ class TextBuilder:
     def length(self) -> int:
         return self._length
 
-    def span_from(self, name: str, start: int) -> "TextBuilder":
+    def span_from(self, name: str, start: int) -> TextBuilder:
         """Record everything appended since ``start`` as a printed occurrence of field ``name``."""
         self.spans.setdefault(name, []).append((start, self._length))
         self.printed.setdefault(name, []).append(self.text()[start:])
         return self
 
-    def line(self, text: str = "") -> "TextBuilder":
+    def line(self, text: str = "") -> TextBuilder:
         return self.add(text + "\n")
 
     def text(self) -> str:
@@ -75,14 +75,14 @@ def _label(builder: TextBuilder, claim: Claim, doc_kind: str, role: str, values:
     return DocumentLabel(claim_id=claim.claim_id, doc_kind=doc_kind, group_role=role, doc_text=builder.text(), fields=fields)
 
 
-def label_document(doc: "Doc", claim: Claim, role: str, values: dict) -> DocumentLabel:
+def label_document(doc: Doc, claim: Claim, role: str, values: dict) -> DocumentLabel:
     """Render ``doc`` to text and label it: spans come from the same pass that writes the text."""
     from .to_text import render_text
 
     return _label(render_text(doc), claim, doc.doc_kind, role, values)
 
 
-def label_with_spec(doc: "Doc", spec: Any, owner_id: str, role: str, values: dict) -> DocumentLabel:
+def label_with_spec(doc: Doc, spec: Any, owner_id: str, role: str, values: dict) -> DocumentLabel:
     """Label ``doc`` against a class spec (``icm.classes.ClassSpec``) rather than the claim
     schema: every field of the spec, valued as given, with the spans its runs printed."""
     from .to_text import render_text

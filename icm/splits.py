@@ -90,14 +90,14 @@ def _assignment(seed: int, n: int, split_id: str, weights: tuple[tuple[str, floa
     return tuple(labels)
 
 
-def set_of(cfg: "GenConfig", index: int) -> str | None:
+def set_of(cfg: GenConfig, index: int) -> str | None:
     """The set of claim matter ``index``, or None when the config defines no sets."""
     if cfg.splits is None:
         return None
     return _assignment(cfg.seed, cfg.n_claims, cfg.splits.split_id, tuple(cfg.splits.sets.items()))[index]
 
 
-def stream_sizes(cfg: "GenConfig") -> dict[str, int]:
+def stream_sizes(cfg: GenConfig) -> dict[str, int]:
     """Matters per stream: the claim files, and each stream of other mail the config asks for."""
     out = {"claims": cfg.n_claims}
     if cfg.other_mail is not None and cfg.other_mail.n_matters:
@@ -107,7 +107,7 @@ def stream_sizes(cfg: "GenConfig") -> dict[str, int]:
     return out
 
 
-def set_of_stream(cfg: "GenConfig", stream: str, index: int) -> str | None:
+def set_of_stream(cfg: GenConfig, stream: str, index: int) -> str | None:
     """The set of matter ``index`` of ``stream``. Each stream is split on its own, by the same
     weights and exactly, so every set holds its share of every stream."""
     if stream in ("claims", "foreign"):  # a foreign document is in its claim file's set

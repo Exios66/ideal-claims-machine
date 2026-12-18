@@ -10,8 +10,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm import splits
 from icm.audit.balance import coverage
 from icm.audit.contract import audit
@@ -30,6 +28,7 @@ from icm.mail.correspondence import (
     TEMPLATES,
     generate_correspondence,
 )
+from pydantic import ValidationError
 
 from .conftest import LOBS
 

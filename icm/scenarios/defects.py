@@ -8,8 +8,8 @@ conveys the truth, is a separate layer (design section 9).
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Callable
 
 from ..schema.world import Claim, Defect, LineItem
 from ..world import reference as ref

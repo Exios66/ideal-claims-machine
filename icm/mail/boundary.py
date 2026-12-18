@@ -21,7 +21,7 @@ import random
 from datetime import date, timedelta
 
 from ..classes.registry import CORRESPONDENCE
-from ..render.layout import Doc, F, bullet
+from ..render.layout import Doc, F
 from ..render.text import label_document, label_with_spec, money
 from ..rng import substream
 from ..templates.attachments import _base_values

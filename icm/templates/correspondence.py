@@ -4,11 +4,11 @@ carrier's reservation of rights."""
 from __future__ import annotations
 
 from ..render.layout import Doc, F, bullet
-from .core import _letter_to
 from ..render.text import _common_values, label_document, money
 from ..schema.labels import DocumentLabel
 from ..schema.world import Claim
 from ..world import reference as ref
+from .core import _letter_to
 
 
 def cover_letter(claim: Claim) -> tuple[Doc, DocumentLabel]:

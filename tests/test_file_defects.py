@@ -4,17 +4,15 @@ duplicate attachment, registered, labelled as its page states it and routed to r
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from icm.audit.contract import audit
 from icm.config import GenConfig
 from icm.export.mailroom import write_dataset
 from icm.generate import generate, generate_claim
 from icm.scenarios import file_defects
+from pydantic import ValidationError
 
 from .conftest import LOBS
 

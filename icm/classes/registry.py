@@ -13,9 +13,9 @@ each row's spec by its ``expected`` class, so one dataset can hold several class
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Mapping
 
 from ..schema import contract
 

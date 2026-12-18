@@ -15,9 +15,10 @@ layout is our own: no real seal, caption or form number (spec section 12).
 
 from __future__ import annotations
 
+import itertools
 import random
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Callable
 
 from ..render.layout import Doc, F, bullet, kv, line
 from ..render.text import label_document, money
@@ -52,7 +53,7 @@ def _split(rng: random.Random, cents: int, parts: int) -> list[int]:
     parts = max(1, min(parts, cents // 100))
     cuts = sorted(rng.sample(range(1, cents), parts - 1)) if parts > 1 else []
     edges = [0, *cuts, cents]
-    return [b - a for a, b in zip(edges, edges[1:])]
+    return [b - a for a, b in itertools.pairwise(edges)]
 
 
 # --- authority reports ---------------------------------------------------------------------------
@@ -655,7 +656,7 @@ def declarations_page(claim: Claim, attachment: Attachment) -> Rendered:
 
 
 #: Kinds this module renders.
-TEMPLATES: dict[str, Callable[[Claim, Attachment], "tuple[Doc, DocumentLabel] | None"]] = {
+TEMPLATES: dict[str, Callable[[Claim, Attachment], tuple[Doc, DocumentLabel] | None]] = {
     "fire_report": fire_report,
     "incident_report": incident_report,
     "contents_inventory": contents_inventory,

@@ -23,8 +23,15 @@ from ..mail import MailMatter
 from ..rng import substream
 from ..schema import contract
 from ..schema.labels import DocumentLabel
-from .mailroom import (MAX_SPLIT_SALT, content_sha256, document_id, grade_of, matter_split, normalized_text_sha256,
-                       split_of)
+from .mailroom import (
+    MAX_SPLIT_SALT,
+    content_sha256,
+    document_id,
+    grade_of,
+    matter_split,
+    normalized_text_sha256,
+    split_of,
+)
 
 
 def mail_split(cfg: GenConfig, matter: MailMatter) -> str:
