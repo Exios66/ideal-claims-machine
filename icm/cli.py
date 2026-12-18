@@ -71,6 +71,17 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("release_dir", help="the directory build wrote (the dataset with its release.json)")
     rp.add_argument("--dest", required=True, help="directory for the two .tar.gz archives and SHA256SUMS")
     rp.add_argument("--data-only", action="store_true", help="write (and check) the data archive only")
+    hs = rel_sub.add_parser("hub-stage", help="write the Hugging Face Hub folder for a whole, verified release")
+    hs.add_argument("release_dir", help="the whole release (data and renders), as build wrote it or its archives unpack")
+    hs.add_argument("--out", required=True, help="empty directory for the Hub folder")
+    hs.add_argument("--repo", required=True, help="the Hub dataset repository it is for, owner/name")
+    hs.add_argument("--record", help="the committed release.json the set must carry, e.g. releases/NAME/release.json")
+    hs.add_argument("--source-url", help="the generator repository's URL, for the card")
+    hp = rel_sub.add_parser("hub-push", help="upload a staged Hub folder, tag it and check every file back")
+    hp.add_argument("stage", help="the folder hub-stage wrote")
+    hp.add_argument("--repo", required=True, help="the Hub dataset repository, owner/name")
+    hp.add_argument("--public", action="store_true",
+                    help="create the repository public (default: private; an existing one keeps its visibility)")
     args = parser.parse_args(argv)
 
     if args.command == "release":
@@ -86,7 +97,18 @@ def main(argv: list[str] | None = None) -> int:
             if args.release_command == "pack":
                 print(json.dumps(release.pack(args.release_dir, args.dest, renders=not args.data_only), indent=2))
                 return 0
-            report = release.verify(args.release, data=args.data, renders=args.renders, work=args.work)
+            if args.release_command == "hub-stage":
+                from . import release_hub
+
+                print(json.dumps(release_hub.stage(args.release_dir, args.out, repo_id=args.repo, record=args.record,
+                                                   source_url=args.source_url), indent=2))
+                return 0
+            if args.release_command == "hub-push":
+                from . import release_hub
+
+                report = release_hub.push(args.stage, args.repo, public=args.public)
+            else:
+                report = release.verify(args.release, data=args.data, renders=args.renders, work=args.work)
         except release.ReleaseError as e:
             print(f"icm release: {e}", file=sys.stderr)
             return 1

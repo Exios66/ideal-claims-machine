@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=68"]
+# 77: a licence expression and license-files (PEP 639).
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +8,9 @@ name = "ideal-claims-machine"
 version = "0.1.0"
 description = "Synthetic insurance claim documents with ground truth by construction, in the mailroom row format."
 requires-python = ">=3.11"
+# The code is Apache-2.0 (LICENSE); the vendored fonts it ships are SIL OFL 1.1 (icm/render/fonts/).
+license = "Apache-2.0 AND OFL-1.1"
+license-files = ["LICENSE", "icm/render/fonts/LICENSE-*.txt"]
 dependencies = ["pydantic>=2.6", "pyyaml>=6", "markupsafe>=2.1"]
 
 [project.optional-dependencies]
@@ -21,6 +25,8 @@ render = ["playwright==1.63.0", "pypdf==7.2.0", "pypdfium2==5.15.2", "pillow==13
 # `icm export-hub`: parquet shards in the layout mailroom-dojo's Hub importer reads. Pinned so the
 # shard bytes, and so the sha256 block of manifest.txt, are reproducible.
 hub = ["pyarrow==26.0.1"]
+# `icm release hub-push` and scripts/publish-hub.sh: upload a release to the Hugging Face Hub.
+publish = ["huggingface_hub==2.8.0"]
 
 [project.scripts]
 icm = "icm.cli:main"

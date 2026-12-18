@@ -114,6 +114,17 @@ echo "== releases: a small one builds and regenerates exactly; does this generat
 icm release build tests/data/release-smoke.yaml --out "$out/release-smoke" --allow-dirty >/dev/null
 icm release verify "$out/release-smoke/release.json" >/dev/null
 icm release verify "$out/release-smoke/release.json" --data "$out/release-smoke" >/dev/null
+echo "== the Hub folder: staged from the packed, unpacked release, deterministic, archives byte for byte"
+icm release build tests/data/release-smoke.yaml --out "$out/hub-release" --allow-dirty --licence CC-BY-4.0 >/dev/null
+icm release pack "$out/hub-release" --dest "$out/hub-packed" >/dev/null
+mkdir -p "$out/hub-unpacked"
+for archive in "$out"/hub-packed/*.tar.gz; do tar -xzf "$archive" -C "$out/hub-unpacked"; done
+for side in a b; do
+  icm release hub-stage "$out/hub-unpacked/icm-release-test" --out "$out/hub-stage-$side" \
+      --repo example-owner/icm-release-test >/dev/null
+done
+diff -r "$out/hub-stage-a" "$out/hub-stage-b"
+cmp "$out/hub-packed/SHA256SUMS" "$out/hub-stage-a/archives/SHA256SUMS"
 for rel in releases/*/release.json; do
   [ -e "$rel" ] || continue
   if icm release verify "$rel" >"$out/$(basename "$(dirname "$rel")").verify.json"; then
