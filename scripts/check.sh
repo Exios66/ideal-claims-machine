@@ -58,6 +58,12 @@ icm export-hub "$out/otherbin-a" --out "$out/otherbin-hub" >/dev/null
 icm primer "$out/otherbin-a" --out "$out/primer" >/dev/null
 twice otherbin-t3 --config configs/other-bin.yaml --text-grade T3
 
+echo "== typed correspondence (nine subclasses, threads): deterministic, conform, every subclass in every set"
+twice corr --config configs/correspondence.yaml
+icm export-hub "$out/corr-a" --out "$out/corr-hub" >/dev/null
+icm coverage "$out/corr-a" --floor 3 --max-dominant 0.9 >/dev/null
+twice corr-t3 --config configs/correspondence.yaml --text-grade T3
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null

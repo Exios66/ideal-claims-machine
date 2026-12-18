@@ -279,6 +279,35 @@ DFE (`attachment-templates.json`) and `other-bin-primer.md`. Both are generated 
 template registries, with examples from the `dev` set only. `configs/other-bin.yaml` is an
 example.
 
+## Correspondence
+
+A `correspondence_mail` block writes typed correspondence for all nine subclasses of dojo's
+`correspondence` class, as threads that share a matter, a set and `related_document_ids`:
+
+```yaml
+correspondence_mail:
+  n_matters: 240        # threads
+  scenario_weights: {}  # share per scenario; the default gives each subclass the same share
+```
+
+| Scenario | Thread |
+|---|---|
+| vendor dispute | email, letter, demand, attorney demand (one amount throughout) |
+| kickoff | memo, meeting request, email (internal) |
+| policy change | memo, notice |
+| launch | email, press release |
+| courtesy | a thank-you, condolence or out-of-office note (`other`) |
+| single | a letter, demand, attorney demand, memo, meeting request, notice or press release alone |
+
+Every field is labelled by construction: `sender`, `recipient`, `communication_date` and the
+subject line (`subject_matter`) where they print; `additional_recipients` the printed Cc or
+optional attendees; `action_items` the printed next steps; `demand_amount` on demands only, where
+it prints; `urgency` from a printed cue (a deadline, URGENT, CRITICAL, an embargo) drawn so no
+value holds 90% of a subclass; `intent` in dojo's vocabulary. A forwarded email is drawn only for
+held-out matters. Every organization, firm and person is invented, and mail domains are reserved
+`.example` names. `configs/correspondence.yaml` is an example; `icm generate --correspondence N`
+overrides the count.
+
 ## Experiment sets
 
 A `splits` block assigns every matter (a claim file, every document and package in it) to one

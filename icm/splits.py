@@ -102,6 +102,8 @@ def stream_sizes(cfg: "GenConfig") -> dict[str, int]:
     out = {"claims": cfg.n_claims}
     if cfg.other_mail is not None and cfg.other_mail.n_matters:
         out["other"] = cfg.other_mail.n_matters
+    if cfg.correspondence_mail is not None and cfg.correspondence_mail.n_matters:
+        out["correspondence"] = cfg.correspondence_mail.n_matters
     return out
 
 

@@ -359,9 +359,10 @@ def _dump(obj: Any) -> str:
 
 def config_record(cfg: GenConfig) -> dict[str, Any]:
     """The config as the manifest and the config hash record it. An optional block left unset
-    (``splits``, ``other_mail``) is omitted, so adding one never changes the record of a config without it."""
+    (``splits``, ``other_mail``, ``correspondence_mail``) is omitted, so adding one never changes the
+    record of a config without it."""
     record = cfg.model_dump(mode="json")
-    for key in ("splits", "other_mail"):
+    for key in ("splits", "other_mail", "correspondence_mail"):
         if record.get(key) is None:
             record.pop(key, None)
     return record
@@ -534,6 +535,10 @@ def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, li
         from ..mail.other import generate_other
 
         _mail_into(cfg, out, renderer, lines, hub_splits, generate_other(cfg))
+    if cfg.correspondence_mail is not None and cfg.correspondence_mail.n_matters:
+        from ..mail.correspondence import generate_correspondence
+
+        _mail_into(cfg, out, renderer, lines, hub_splits, generate_correspondence(cfg))
 
 
 def _mail_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[str]], hub_splits: Counter[str],
@@ -555,7 +560,8 @@ def _mail_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[s
                 lines[key].append(_dump(row[key]))
             gt = row["ground_truth"]
             hub_splits[gt["split"]] += 1
-            lines["other_bin"].append(_dump(mail.triage_row(row)))
+            if matter.stream == "other":
+                lines["other_bin"].append(_dump(mail.triage_row(row)))
             if cfg.splits:
                 lines["split_assignments"].append(_dump(splits.assignment_row(
                     document_id=gt["document_id"], doc_class=gt["expected"], subclass=gt["expected_subclass"],

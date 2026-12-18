@@ -6,6 +6,8 @@ on the page (boxes, phase 6). Short typed values never wrap, so each is one stri
 
 from __future__ import annotations
 
+import re
+
 from markupsafe import escape
 
 from ..schema import contract
@@ -14,18 +16,42 @@ from .skins import Skin, mark_svg
 
 #: Field types whose printed value must stay on one line.
 _NOWRAP_TYPES = {"id", "name", "date", "money", "label"}
+#: A plain-text word with a hyphen inside it (a reference such as PO-4071, a date in a sentence):
+#: a browser may break the line after its hyphen, which the PDF's text then reports as a
+#: line-end hyphen rather than the word of ``doc_text``. Such words stay on one line.
+_HYPHENATED = re.compile(r"\S*\w-\w\S*")
+
+
+def _field_type(name: str) -> str:
+    """The field's type in the claim schema, else in the first class spec that names it."""
+    if name in contract.FIELD_TYPES:
+        return contract.FIELD_TYPES[name]
+    from ..classes.registry import REGISTRY
+
+    for spec in REGISTRY.values():
+        if name in spec.field_types:
+            return spec.field_types[name].split(":")[0]
+    return ""
+
+
+def _plain(text: str) -> str:
+    out, at = [], 0
+    for m in _HYPHENATED.finditer(text):
+        out.append(str(escape(text[at:m.start()])))
+        out.append(f'<span class="nw">{escape(m.group())}</span>')
+        at = m.end()
+    out.append(str(escape(text[at:])))
+    return "".join(out)
 
 
 def _runs(runs: list[Run]) -> str:
     out = []
     for run in runs:
-        text = escape(run.text)
         if run.field:
-            kind = contract.FIELD_TYPES.get(run.field, "")
-            nowrap = " nw" if kind in _NOWRAP_TYPES else ""
-            out.append(f'<span class="f{nowrap}" data-field="{run.field}">{text}</span>')
+            nowrap = " nw" if _field_type(run.field) in _NOWRAP_TYPES else ""
+            out.append(f'<span class="f{nowrap}" data-field="{run.field}">{escape(run.text)}</span>')
         else:
-            out.append(str(text))
+            out.append(_plain(run.text))
     return "".join(out)
 
 

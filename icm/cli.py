@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     pri.add_argument("dataset", help="dataset directory (examples come from its dev set)")
     pri.add_argument("--out", required=True, help="directory for other-templates.json, attachment-templates.json and the primer")
     gen.add_argument("--other-mail", type=int, help="override other_mail.n_matters: documents for the other bin")
+    gen.add_argument("--correspondence", type=int,
+                     help="override correspondence_mail.n_matters: correspondence threads, all nine subclasses")
     args = parser.parse_args(argv)
 
     if args.command == "generate":
@@ -60,6 +62,10 @@ def main(argv: list[str] | None = None) -> int:
                      if v is not None}
         if args.other_mail is not None:
             overrides["other_mail"] = {**(cfg.other_mail.model_dump() if cfg.other_mail else {}), "n_matters": args.other_mail}
+        if args.correspondence is not None:
+            overrides["correspondence_mail"] = {
+                **(cfg.correspondence_mail.model_dump() if cfg.correspondence_mail else {}),
+                "n_matters": args.correspondence}
         cfg = GenConfig.model_validate({**cfg.model_dump(), **overrides})
         manifest = write_dataset(cfg, args.out)
         print(json.dumps({"out": args.out, "files": {k: v["rows"] for k, v in manifest["files"].items()},
