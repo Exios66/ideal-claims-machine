@@ -18,7 +18,8 @@ without being labelled by hand. Each item follows dojo's own workflow: claim it 
   `schema_documented_absence` or `not_applicable`, never `pending_annotation`. Routing (class,
   subclass, specialist, stage, review), matter grouping and split are always filled.
   `icm audit` fails any row that breaks this, and `manifest.json` reports `label_completeness`.
-- Every claim form and letter values all seven `insurance_claim/core@v4` fields.
+- Every claim form, determination letter, adjuster's report and reservation of rights values all
+  seven `insurance_claim/core@v4` fields; attachments value only what they print (item 6).
 - Fed back as a prediction, the ground truth scores 1.0 under `mailroom_dojo.field_scoring` on the
   mailroom-dataset profile and on the core v4 schema (`tests/test_mailroom_dojo.py`). That score
   compares the prediction with the label. `verified_precision` there is dojo's rate when the
@@ -42,9 +43,9 @@ The generator emits these `expected_subclass` values, which dojo's `insurance_cl
 | Token | Line | Notes |
 |---|---|---|
 | `liability` | Third-party liability | Built now |
-| `workers_comp` | Workers' compensation | Planned |
-| `life` | Life | Planned |
-| `travel` | Travel (`claim_type` `other`) | Planned |
+| `workers_comp` | Workers' compensation | Built now |
+| `life` | Life | Built now |
+| `travel` | Travel (`claim_type` `other`) | Built now |
 | `health_professional` | Professional health claim form | Planned. Not `carrier`: see below |
 | `health_institutional` | Institutional health claim form | Planned. Not `inpatient`/`outpatient` |
 
@@ -99,6 +100,43 @@ numbers dojo's evidence rules test (near-constant and fixed-by-subclass, both fa
 and the gap-fill config is tuned so `adjuster`, `coverage_determination` and `claim_type` vary
 within every subclass. Whether synthetic evidence may count toward admission is part of the tier
 ruling above.
+
+### 6. A ruling on how attachments in a claim file route (spec question 2)
+
+Claim files now hold attachments and carrier documents beside the claim form: cover letters,
+police reports, itemised medical bills, repair and contractor estimates, receipts, adjuster's
+reports and reservation of rights letters. The generator routes every one as
+`insurance_claim`, with its kind in `group_role` and its siblings in `related_document_ids`, and
+labels each with only the fields it prints:
+
+| `group_role` | `intent` | Values the seven core v4 fields |
+|---|---|---|
+| `claim_form`, `determination_letter`, `adjuster_report`, `reservation_of_rights` | `claim_filing`, `coverage_determination`, `loss_report`, `coverage_determination` | yes, all seven |
+| `cover_letter` | `claim_filing` | all but `claim_number` (none is assigned yet) |
+| `police_report`, `medical_bill`, `repair_estimate`, `contractor_estimate`, `receipts` | `other` | only those printed; never `claimed_amount` or `policy_number` |
+
+The ask: confirm `insurance_claim` routing for attachments, or name the class each `group_role`
+should route to (a cover letter as `correspondence`, for example). Only `expected` per role
+changes on the generator's side. Dojo's core v4 scoring already handles a row that values only
+some core fields: it scores the fields that are valued.
+
+### 7. Claim packages as an input unit
+
+Each claim is also written as two packages, each one row read at once:
+- `claim_submission`: the claimant's envelope;
+- `claim_file`: the whole file.
+
+A package's text is every document's text in order, separated by form feeds, and its labels are
+the claim's fields as the package states them. `icm export-hub --bundles` writes them as their
+own Hub layout. Dojo's importer reads that layout with nothing refused, and its scorer gives the
+ground truth 1.0 on the profile and on core v4 (`tests/test_mailroom_dojo.py`).
+
+The ask: decide whether dojo scores packages as their own dataset revision (the generator's
+recommendation, so a package never pools with the documents it repeats), and whether they need
+a `group_role` or document class of their own.
+
+All files of a claim share one split. The `md5(filename)` rule is unchanged; filenames are chosen
+so that every file of a matter lands in the matter's split. Dojo needs no change for this.
 
 ## How the generator stays in step
 

@@ -47,8 +47,89 @@ def audit(dataset_dir: str | Path) -> list[str]:
     if set(default) != {r["filename"] for r in truth}:
         findings.append("default.jsonl and ground_truth.jsonl do not hold the same documents")
 
+    extended = {r["filename"]: r for r in _read(root / "extended.jsonl")} if (root / "extended.jsonl").exists() else {}
+    labels = {name: r["fields"] for name, r in extended.items()}
+    by_matter = _audit_rows(truth, default, findings, labels)
+    for name, record in extended.items():
+        text = default.get(name, {}).get("doc_text", "")
+        for field, label in record["fields"].items():
+            if len(label["spans"]) != len(label["as_printed"]):
+                findings.append(f"{name}: {field} has {len(label['spans'])} spans for "
+                                f"{len(label['as_printed'])} printed values")
+            for (start, end), printed in zip(label["spans"], label["as_printed"]):
+                if text[start:end] != printed:
+                    findings.append(f"{name}: {field} span does not hold its printed value")
+
+    ids = {r["document_id"] for r in truth}
+    for matter, rows in by_matter.items():
+        if {r["split"] for r in rows} != {mailroom.matter_split(matter)}:
+            findings.append(f"{matter}: the claim file's documents are not all in the matter's split "
+                            f"{mailroom.matter_split(matter)!r}, so a claim would leak across splits")
+        for row in rows:
+            siblings = {r["document_id"] for r in rows} - {row["document_id"]}
+            if set(row["related_document_ids"]) != siblings or not siblings <= ids:
+                findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
+
+    if (root / "bundles.jsonl").exists():
+        findings += audit_bundles(root, default, {r["document_id"]: r for r in truth})
+    elif manifest.get("config", {}).get("bundles"):
+        findings.append("bundles.jsonl is missing although the config asks for claim packages")
+
+    wants_pdf = "pdf" in manifest.get("config", {}).get("renditions", [])
+    if (root / "renditions.jsonl").exists():
+        findings += audit_renditions(root, default)
+    elif wants_pdf or (root / "pdf").exists() or (root / "pages").exists():
+        # Rendered files that nothing indexes cannot be checked against their text or hashes.
+        findings.append("renditions.jsonl is missing: the rendered PDFs and page images cannot be audited")
+
+    determinations: dict[str, str] = {}
+    for line in _read(root / "claims.jsonl"):
+        again = rederive(line["claim"])
+        decision = line["decision"]
+        determinations[line["claim"]["claim_id"]] = again["determination"]
+        if (again["determination"], again["reasons"], again["payable_cents"]) != (
+                decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
+            findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
+    findings += _audit_determinations(truth, default, determinations)
+    return findings
+
+
+def _audit_determinations(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
+                          determinations: dict[str, str]) -> list[str]:
+    """A letter's determination label is its claim's re-derived determination, not just a valid word."""
+    findings: list[str] = []
+    for row in truth:
+        try:
+            label = mailroom.decode_gt_fields(row["gt_fields"]).get("coverage_determination")
+        except (KeyError, TypeError, ValueError):
+            continue  # reported by the row checks
+        if label is None:
+            continue
+        metadata = default.get(row["filename"], {}).get("metadata")
+        claim_id = metadata.get("icm_claim_id") if isinstance(metadata, dict) else None
+        if not isinstance(claim_id, str) or claim_id not in determinations:
+            findings.append(f"{row['filename']}: coverage_determination has no claim to check against "
+                            f"(metadata.icm_claim_id {claim_id!r})")
+            continue
+        if determinations[claim_id] != label:
+            findings.append(f"{row['filename']}: coverage_determination {label!r} is not the claim's "
+                            f"re-derived determination {determinations[claim_id]!r}")
+    return findings
+
+
+#: Extractability statuses (spec section 9) under which a field is left unscored.
+UNSCORED_STATUSES = ("unreadable", "ambiguous")
+
+
+def _audit_rows(truth: list[dict[str, Any]], default: dict[str, dict[str, Any]],
+                findings: list[str], labels: dict[str, dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Row checks shared by documents and bundles: identity, routing, schema, labels verbatim.
+
+    ``labels`` are each row's field labels (the sidecar or composition record), whose
+    extractability status says which fields text noise left degraded or unreadable.
+    """
+    labels = labels or {}
     by_matter: dict[str, list[dict[str, Any]]] = {}
-    labelled: dict[str, dict[str, Any]] = {}
     for row in truth:
         name = row["filename"]
         where = f"{name}: "
@@ -66,6 +147,8 @@ def audit(dataset_dir: str | Path) -> list[str]:
         if not isinstance(presence, dict):
             findings.append(where + "gt_presence is not a mapping of field to code")
             continue
+        status = {f: l.get("status", "clear") for f, l in labels.get(name, {}).items()}
+        unreadable = [f for f in contract.FIELD_TYPES if status.get(f) in UNSCORED_STATUSES]
 
         if row["document_id"] != mailroom.document_id(name):
             findings.append(where + "document_id does not follow the mailroom rule")
@@ -83,21 +166,32 @@ def audit(dataset_dir: str | Path) -> list[str]:
         elif row["expected_subclass"] not in (*contract.KNOWN_SUBCLASSES, *contract.NEW_SUBCLASSES):
             findings.append(where + f"unknown subclass {row['expected_subclass']!r}")
         # insurance_claim/core@v4: a document that speaks for the claim states all seven core fields.
+        # Under text noise a core field may be unreadable instead; the document then goes to review.
         if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
-            missing = [f for f in contract.CORE_FIELDS if presence.get(f) != "populated"]
+            missing = [f for f in contract.CORE_FIELDS if presence.get(f) != "populated" and f not in unreadable]
             if missing:
                 findings.append(where + f"claim-level document lacks core v4 fields: {missing}")
+        lost_core = [f for f in contract.CORE_FIELDS if f in unreadable]
+        if lost_core and (row.get("review_expected"), row.get("expected_stage")) != ("true", "review"):
+            findings.append(where + f"core fields {lost_core} are unreadable but the document is not routed to review")
+        if row.get("review_expected") == "true" and not row.get("review_reason"):
+            findings.append(where + "routed to review without a review_reason")
 
         try:
-            ClaimExtraction.model_validate(native)
+            ClaimExtraction.model_validate(native, context={"unscored": unreadable})
         except ValidationError as err:
             findings.append(where + f"labels break the extraction schema: {err.errors()[0]['msg']}")
 
         # Label completeness: every scored field carries a decided label and every routing
         # column is filled, so no generated document ever enters an annotation queue.
-        undecided = [f for f in contract.FIELD_TYPES if presence.get(f) not in contract.DECIDED_PRESENCE_CODES]
+        # The one exception: a field text noise made unreadable is left unscored on purpose.
+        undecided = [f for f in contract.FIELD_TYPES if presence.get(f) not in contract.DECIDED_PRESENCE_CODES
+                     and not (presence.get(f) == "pending_annotation" and f in unreadable)]
         if undecided:
             findings.append(where + f"fields without a decided label: {undecided}")
+        scored_unreadable = [f for f in unreadable if presence.get(f) != "pending_annotation"]
+        if scored_unreadable:
+            findings.append(where + f"unreadable fields are still scored: {scored_unreadable}")
         unrouted = [c for c in contract.ROUTING_COLUMNS if row.get(c) in (None, "")]
         if unrouted:
             findings.append(where + f"routing columns left empty: {unrouted}")
@@ -110,6 +204,9 @@ def audit(dataset_dir: str | Path) -> list[str]:
             elif empty != (code != "populated"):
                 findings.append(where + f"{field} value and presence code {code!r} disagree")
             if empty:
+                continue
+            if status.get(field) == "degraded":
+                # Degraded: the page prints a damaged form; its spans are checked against what it prints.
                 continue
             if kind in VERBATIM_TYPES and str(value) not in text:
                 findings.append(where + f"{field} value {value!r} is not in the text verbatim")
@@ -127,47 +224,8 @@ def audit(dataset_dir: str | Path) -> list[str]:
                         findings.append(where + f"{field} entry {piece!r} is not text")
                     elif piece not in text:
                         findings.append(where + f"{field} entry {piece[:40]!r} is not in the text verbatim")
-        labelled[name] = native
         by_matter.setdefault(row["matter_id"], []).append(row)
-
-    ids = {r["document_id"] for r in truth}
-    for matter, rows in by_matter.items():
-        for row in rows:
-            siblings = {r["document_id"] for r in rows} - {row["document_id"]}
-            if set(row["related_document_ids"]) != siblings or not siblings <= ids:
-                findings.append(f"{row['filename']}: related_document_ids do not match matter {matter}")
-
-    wants_pdf = "pdf" in manifest.get("config", {}).get("renditions", [])
-    if (root / "renditions.jsonl").exists():
-        findings += audit_renditions(root, default)
-    elif wants_pdf or (root / "pdf").exists() or (root / "pages").exists():
-        # Rendered files that nothing indexes cannot be checked against their text or hashes.
-        findings.append("renditions.jsonl is missing: the rendered PDFs and page images cannot be audited")
-
-    determinations: dict[str, str] = {}
-    for line in _read(root / "claims.jsonl"):
-        again = rederive(line["claim"])
-        decision = line["decision"]
-        determinations[line["claim"]["claim_id"]] = again["determination"]
-        if (again["determination"], again["reasons"], again["payable_cents"]) != (
-                decision["determination"], sorted(decision["reasons"]), decision["payable_cents"]):
-            findings.append(f"{line['claim']['claim_id']}: stored decision does not match re-derivation")
-
-    # A letter's determination label is the claim's re-derived determination, not just a valid word.
-    for row in truth:
-        label = labelled.get(row["filename"], {}).get("coverage_determination")
-        if label is None:
-            continue
-        metadata = default.get(row["filename"], {}).get("metadata")
-        claim_id = metadata.get("icm_claim_id") if isinstance(metadata, dict) else None
-        if not isinstance(claim_id, str) or claim_id not in determinations:
-            findings.append(f"{row['filename']}: coverage_determination has no claim to check against "
-                            f"(metadata.icm_claim_id {claim_id!r})")
-            continue
-        if determinations[claim_id] != label:
-            findings.append(f"{row['filename']}: coverage_determination {label!r} is not the claim's "
-                            f"re-derived determination {determinations[claim_id]!r}")
-    return findings
+    return by_matter
 
 
 def mailroom_money(amount: float) -> str:
@@ -228,4 +286,65 @@ def audit_renditions(root: Path, default: dict[str, dict[str, Any]]) -> list[str
                     findings.append(where + f"page {number} uses a font that is not vendored: {name}")
             if not page.get("/Resources", {}).get("/XObject"):
                 findings.append(where + f"page {number} has no image (the synthetic marking band)")
+    return findings
+
+
+def audit_bundles(root: Path, default: dict[str, dict[str, Any]], documents: dict[str, dict[str, Any]]) -> list[str]:
+    """Claim packages: rows that pass the same checks as documents, text that is exactly their
+    documents' text in order, the same matter and split, and a PDF that is their PDFs."""
+    from ..export.bundles import SEPARATOR
+
+    findings: list[str] = []
+    bundle_default_rows = _read(root / "bundles_default.jsonl")
+    bundle_default = {r["filename"]: r for r in bundle_default_rows}
+    bundle_truth = _read(root / "bundles_ground_truth.jsonl")
+    if len(bundle_default) != len(bundle_default_rows) or len({r["filename"] for r in bundle_truth}) != len(bundle_truth):
+        findings.append("bundle rows repeat a filename")
+    if set(bundle_default) != {r["filename"] for r in bundle_truth}:
+        findings.append("bundles_default.jsonl and bundles_ground_truth.jsonl do not hold the same bundles")
+    if set(bundle_default) & set(default):
+        findings.append("a bundle reuses a document's filename")
+    records = _read(root / "bundles.jsonl")
+    _audit_rows(bundle_truth, bundle_default, findings, {r["filename"]: r["fields"] for r in records})
+
+    truth = {r["filename"]: r for r in bundle_truth}
+    for record in records:
+        name = record["filename"]
+        where = f"{name}: "
+        row, text = truth.get(name), bundle_default.get(name, {}).get("doc_text", "")
+        if row is None:
+            findings.append(where + "composition record without a bundle row")
+            continue
+        parts = [documents.get(d["document_id"]) for d in record["documents"]]
+        if None in parts:
+            findings.append(where + "names a document that is not in the dataset")
+            continue
+        texts = [default[p["filename"]]["doc_text"] for p in parts]
+        if text != SEPARATOR.join(texts):
+            findings.append(where + "bundle text is not its documents' text in order")
+        for entry, part_text in zip(record["documents"], texts):
+            if text[entry["start"]:entry["end"]] != part_text:
+                findings.append(where + f"offsets of {entry['filename']} do not frame its text")
+        if row["related_document_ids"] != [d["document_id"] for d in record["documents"]]:
+            findings.append(where + "related_document_ids are not its documents in order")
+        if {p["matter_id"] for p in parts} != {row["matter_id"]} or {p["split"] for p in parts} != {row["split"]}:
+            findings.append(where + "documents from another matter or split")
+        if row["group_role"] == "claim_file" and len(parts) != sum(
+                1 for d in documents.values() if d["matter_id"] == row["matter_id"]):
+            findings.append(where + "a claim file leaves out one of its matter's documents")
+        for field, label in record["fields"].items():
+            if len(label["spans"]) != len(label["as_printed"]):
+                findings.append(where + f"{field} has {len(label['spans'])} spans for "
+                                f"{len(label['as_printed'])} printed values")
+            for (start, end), printed in zip(label["spans"], label["as_printed"]):
+                if text[start:end] != printed:
+                    findings.append(where + f"{field} span does not hold its printed value")
+        if "pdf" in record:
+            data = (root / record["pdf"]["path"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != record["pdf"]["sha256"]:
+                findings.append(where + "bundle pdf sha256 differs from bundles.jsonl")
+            from ..render.to_pdf import pdf_text
+
+            if " ".join(pdf_text(data)).split() != text.split():
+                findings.append(where + "bundle pdf does not state exactly the words of its text in order")
     return findings

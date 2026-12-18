@@ -16,12 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from ..audit.coverage import Coverage
 from ..config import GenConfig
 from ..generate import GeneratedClaim, generate
+from ..noise.text import REVIEW_CAUSE
 from ..schema import contract
 from ..schema.labels import DocumentLabel
 
-QUALITY_GRADE = "T0"  # clean text; degraded grades arrive with the noise phase
 IMAGE_GRADE = "Q1"  # born-digital page images; scanned grades arrive with the noise phase
 
 
@@ -45,8 +46,34 @@ def split_of(filename: str) -> str:
     return "test" if int(hashlib.md5(filename.encode("utf-8")).hexdigest(), 16) % 10 == 0 else "train"
 
 
+def matter_of(cfg: GenConfig, index: int) -> str:
+    return f"ICM-MATTER-s{cfg.seed}-{index:06d}"
+
+
+def matter_split(matter_id: str) -> str:
+    """The split a whole claim file takes: the mailroom rule, applied to the matter id."""
+    return split_of(matter_id)
+
+
+#: Most suffixes tried to land a filename in its matter's split; a test name needs ~10 on average.
+MAX_SPLIT_SALT = 400
+
+
 def filename_of(cfg: GenConfig, index: int, doc_kind: str) -> str:
-    return f"icm-s{cfg.seed}-{index:06d}-{doc_kind.replace('_', '-')}.txt"
+    """A stable, unique filename whose mailroom split (``md5(filename) % 10``) is its matter's.
+
+    Every document of a claim, and every bundle of them, must sit in one split: a bundle holds
+    its documents' text verbatim, so a claim split across train and test would leak. The
+    mailroom rule stays the rule; the first name (``...-<kind>.txt``, then ``...-<kind>-<k>.txt``)
+    that the rule puts in the matter's split is chosen. Deterministic, so names are stable.
+    """
+    stem = f"icm-s{cfg.seed}-{index:06d}-{doc_kind.replace('_', '-')}"
+    want = matter_split(matter_of(cfg, index))
+    for salt in range(MAX_SPLIT_SALT):
+        name = f"{stem}.txt" if salt == 0 else f"{stem}-{salt}.txt"
+        if split_of(name) == want:
+            return name
+    raise AssertionError(f"no filename for {stem} lands in split {want}")  # pragma: no cover
 
 
 def encode_gt_fields(doc: DocumentLabel) -> dict[str, Any]:
@@ -81,13 +108,33 @@ def decode_gt_fields(gt_fields: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, Any]]]:
+def degrade_claim(cfg: GenConfig, gen: GeneratedClaim) -> tuple[GeneratedClaim, list[dict[str, Any]]]:
+    """The claim's documents at ``cfg.text_grade`` and one noise record per document. The
+    noise draws from its own stream, so every grade holds the same claims and documents."""
+    from dataclasses import replace
+
+    from ..noise.text import apply_grade
+    from ..rng import substream
+
+    docs, records = [], []
+    for position, doc in enumerate(gen.documents):
+        rng = substream(cfg.seed, "text-noise", cfg.text_grade, gen.claim.index, position)
+        noisy, record = apply_grade(doc, cfg.text_grade, rng, cfg.as_of_date.isoformat())
+        docs.append(noisy)
+        records.append(record)
+    return replace(gen, documents=docs), records
+
+
+def rows_for(cfg: GenConfig, gen: GeneratedClaim,
+             noise: list[dict[str, Any]] | None = None) -> list[dict[str, dict[str, Any]]]:
     claim, decision = gen.claim, gen.decision
-    matter = f"ICM-MATTER-s{cfg.seed}-{claim.index:06d}"
+    noise = noise or [None] * len(gen.documents)
+    matter = matter_of(cfg, claim.index)
     names = [filename_of(cfg, claim.index, d.doc_kind) for d in gen.documents]
     ids = [document_id(n) for n in names]
     rows = []
-    for position, (doc, filename, doc_id) in enumerate(zip(gen.documents, names, ids), start=1):
+    for position, (doc, filename, doc_id, record) in enumerate(zip(gen.documents, names, ids, noise), start=1):
+        review = bool(record and record["review_expected"])
         metadata = {
             "category": claim.lob,
             "peril": claim.loss.peril,
@@ -99,7 +146,7 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "source_dataset": contract.SOURCE_CORPUS,
             "icm_claim_id": claim.claim_id,
             "icm_doc_kind": doc.doc_kind,
-            "icm_quality_grade": QUALITY_GRADE,
+            "icm_quality_grade": cfg.text_grade,
         }
         # The outcome, its reasons and the defect are answers: they go in the sidecar, never in
         # the metadata a pipeline is given.
@@ -119,9 +166,9 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "source_filename": filename,
             "source_revision": __version__,
             "expected_specialist": contract.SPECIALIST,
-            "expected_stage": "archived",
-            "review_expected": "false",
-            "review_reason": "",
+            "expected_stage": "review" if review else "archived",
+            "review_expected": "true" if review else "false",
+            "review_reason": record["review_reason"] if review else "",
             "retry_expected": "false",
             "expected_post_retry_state": "",
             "annotation_source": contract.SOURCE_CORPUS,
@@ -146,14 +193,107 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim) -> list[dict[str, dict[str, An
             "filename": filename,
             "claim_id": claim.claim_id,
             "doc_kind": doc.doc_kind,
-            "quality_grade": QUALITY_GRADE,
+            "quality_grade": cfg.text_grade,
             "determination": decision.determination,
             "reasons": list(decision.reasons),
             "defect": gen.defect.kind if gen.defect else "",
             "fields": {n: l.model_dump(mode="json") for n, l in doc.fields.items()},
         }
+        if record is not None and cfg.text_grade != "T0":
+            extended["text_noise"] = record
         rows.append({"default": default, "ground_truth": ground_truth, "extended": extended})
     return rows
+
+
+def bundle_rows_for(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, dict[str, Any]]],
+                    records: list[dict[str, Any]] | None, out: Path) -> list[dict[str, Any]]:
+    """The claim's packages (``icm.export.bundles``) as mailroom rows plus a composition record.
+
+    ``records`` are the documents' rendition records when PDFs were rendered: the bundle PDF is
+    then written to ``claim_files/`` and its pages are the documents' page images.
+    """
+    from . import bundles
+
+    claim, decision = gen.claim, gen.decision
+    matter = matter_of(cfg, claim.index)
+    out_rows = []
+    for kind in cfg.bundles:
+        picked = bundles.members(kind, gen.documents)
+        docs = [gen.documents[i] for i in picked]
+        text, ranges = bundles.bundle_text(docs)
+        line_title = claim.lob.replace("_", " ")
+        subject = (f"{'Claim submission' if kind == 'claim_submission' else 'Claim file'} for {line_title} claim "
+                   f"{claim.claim_number}: {len(docs)} documents, " + ", ".join(d.doc_kind.replace('_', ' ') for d in docs) + ".")
+        fields = bundles.merge_labels(kind, docs, ranges, subject, text)
+        lost_core = [n for n in contract.CORE_FIELDS if fields[n].presence == "pending_annotation"]
+        label = DocumentLabel(claim_id=claim.claim_id, doc_kind=kind, group_role=kind, doc_text=text, fields=fields)
+        filename = filename_of(cfg, claim.index, kind)
+        doc_id = document_id(filename)
+        members = [rows[i]["ground_truth"] for i in picked]
+        metadata = {
+            "category": claim.lob,
+            "peril": claim.loss.peril,
+            "claim_amount": f"{claim.claimed_cents / 100:.2f}",
+            "insurance_company": claim.policy.carrier,
+            "intake_channel": "document_bundle",
+            "has_attachments": "true" if len(docs) > 1 else "false",
+            "record_id": f"{claim.claim_id}:{kind}",
+            "source_dataset": contract.SOURCE_CORPUS,
+            "icm_claim_id": claim.claim_id,
+            "icm_doc_kind": kind,
+            "icm_quality_grade": cfg.text_grade,
+            "icm_bundle_documents": str(len(docs)),
+        }
+        default = {"filename": filename, "doc_text": text, "prompt": "", "metadata": metadata}
+        ground_truth = {
+            **{k: v for k, v in members[0].items() if k not in ("gt_fields",)},
+            "filename": filename,
+            "source_filename": filename,
+            "source_document_id": metadata["record_id"],
+            "gt_fields": encode_gt_fields(label),
+            "document_id": doc_id,
+            "content_sha256": content_sha256(text),
+            "normalized_text_sha256": normalized_text_sha256(text),
+            "split": split_of(filename),
+            "matter_id": matter,
+            "group_id": matter,
+            "group_role": kind,
+            "thread_position": "0",
+            "thread_size": str(len(docs)),
+            # A package is complete if any of its documents still states each core field.
+            "expected_stage": "review" if lost_core else "archived",
+            "review_expected": "true" if lost_core else "false",
+            "review_reason": REVIEW_CAUSE if lost_core else "",
+            "related_document_ids": [m["document_id"] for m in members],
+        }
+        composition: dict[str, Any] = {
+            "document_id": doc_id, "filename": filename, "claim_id": claim.claim_id, "matter_id": matter,
+            "kind": kind, "separator": bundles.SEPARATOR,
+            "determination": decision.determination, "reasons": list(decision.reasons),
+            "defect": gen.defect.kind if gen.defect else "",
+            "documents": [{"document_id": m["document_id"], "filename": m["filename"], "doc_kind": d.doc_kind,
+                           "group_role": d.group_role, "start": s, "end": e}
+                          for m, d, (s, e) in zip(members, docs, ranges)],
+            "fields": {n: f.model_dump(mode="json") for n, f in fields.items()},
+        }
+        if records is not None:
+            parts = [records[i] for i in picked]
+            pdf, counts = bundles.merge_pdfs([(out / r["pdf"]["path"]).read_bytes() for r in parts])
+            from ..render.to_pdf import normalize_pdf
+
+            pdf = normalize_pdf(pdf, title=f"{kind.replace('_', ' ').title()} {claim.claim_number}",
+                                document_id=doc_id, fixed_date=cfg.as_of_date.isoformat(), config_hash=config_hash(cfg))
+            path = Path("claim_files") / f"{filename.removesuffix('.txt')}.pdf"
+            (out / path).parent.mkdir(parents=True, exist_ok=True)
+            (out / path).write_bytes(pdf)
+            composition["pdf"] = {"path": path.as_posix(), "sha256": _sha(pdf)}
+            first = 1
+            for entry, count, r in zip(composition["documents"], counts, parts):
+                entry["pages"] = [first, first + count - 1]
+                first += count
+            composition["pages"] = [page for r in parts for page in r["pages"]]
+        out_rows.append({"default": default, "ground_truth": ground_truth, "composition": composition})
+    return out_rows
 
 
 def _dump(obj: Any) -> str:
@@ -178,7 +318,7 @@ def write_renditions(cfg: GenConfig, gen: GeneratedClaim, rows: list[dict[str, d
     for doc, row in zip(gen.layouts, rows):
         gt = row["ground_truth"]
         stem = gt["filename"].removesuffix(".txt")
-        skin = pick_skin(cfg.seed, gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
+        skin = pick_skin(cfg.seed, doc.issuer or gen.claim.policy.carrier, gen.claim.index, doc.doc_kind)
         pdf = normalize_pdf(renderer.render(doc, skin), title=doc.title or doc.doc_kind,
                             document_id=gt["document_id"], fixed_date=cfg.as_of_date.isoformat(),
                             config_hash=config_hash(cfg))
@@ -209,39 +349,55 @@ def write_dataset(cfg: GenConfig, out_dir: str | Path) -> dict[str, Any]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     keys = ["default", "ground_truth", "extended", "claims", "defects"]
+    if cfg.bundles:
+        keys += ["bundles_default", "bundles_ground_truth", "bundles"]
     if "pdf" in cfg.renditions:
         from ..render.to_pdf import PdfRenderer
 
         keys.append("renditions")
     lines: dict[str, list[str]] = {k: [] for k in keys}
     coverage: Counter[str] = Counter()
+    axes = Coverage()
     splits: Counter[str] = Counter()
     with (PdfRenderer() if "pdf" in cfg.renditions else nullcontext()) as renderer:
-        _generate_into(cfg, out, renderer, lines, coverage, splits)
-    return _finish(cfg, out, lines, coverage, splits)
+        _generate_into(cfg, out, renderer, lines, coverage, axes, splits)
+    manifest = _finish(cfg, out, lines, coverage, axes, splits)
+    if manifest["coverage"]["missing"]:
+        raise SystemExit(f"coverage: required values no document reached: {manifest['coverage']['missing']} "
+                         "(raise n_claims or the weights of the lines and defects that produce them)")
+    return manifest
 
 
 def _generate_into(cfg: GenConfig, out: Path, renderer: Any, lines: dict[str, list[str]],
-                   coverage: Counter[str], splits: Counter[str]) -> None:
+                   coverage: Counter[str], axes: Coverage, splits: Counter[str]) -> None:
     for gen in generate(cfg):
         lines["claims"].append(_dump({"claim": gen.claim.model_dump(mode="json"),
                                       "decision": gen.decision.model_dump(mode="json")}))
         if gen.defect:
             lines["defects"].append(_dump(gen.defect.model_dump(mode="json")))
-        rows = rows_for(cfg, gen)
-        if renderer is not None:
-            lines["renditions"].extend(_dump(r) for r in write_renditions(cfg, gen, rows, renderer, out))
+        axes.add_claim(gen.claim.lob, gen.decision.determination, gen.defect.kind if gen.defect else "clean")
+        gen, noise = degrade_claim(cfg, gen)
+        rows = rows_for(cfg, gen, noise)
+        records = write_renditions(cfg, gen, rows, renderer, out) if renderer is not None else None
+        if records is not None:
+            lines["renditions"].extend(_dump(r) for r in records)
+        for bundle in bundle_rows_for(cfg, gen, rows, records, out):
+            lines["bundles_default"].append(_dump(bundle["default"]))
+            lines["bundles_ground_truth"].append(_dump(bundle["ground_truth"]))
+            lines["bundles"].append(_dump(bundle["composition"]))
         for row in rows:
             for key in ("default", "ground_truth", "extended"):
                 lines[key].append(_dump(row[key]))
             gt = row["ground_truth"]
             splits[gt["split"]] += 1
+            axes.add_document(gt["gt_fields"]["claim_type"], gt["expected_subclass"], gt["gt_fields"]["intent"],
+                              gt["group_role"], row["extended"]["doc_kind"])
             coverage["|".join((gen.claim.lob, gen.decision.determination, gt["gt_fields"]["intent"],
                                gen.defect.kind if gen.defect else "clean"))] += 1
 
 
 def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Counter[str],
-            splits: Counter[str]) -> dict[str, Any]:
+            axes: Coverage, splits: Counter[str]) -> dict[str, Any]:
     files = {}
     for key, rows in lines.items():
         path = out / f"{key}.jsonl"
@@ -255,8 +411,11 @@ def _finish(cfg: GenConfig, out: Path, lines: dict[str, list[str]], coverage: Co
         "config": cfg.model_dump(mode="json"),
         "files": files,
         "splits": dict(sorted(splits.items())),
-        "coverage": {"axes": ["claim_type", "coverage_determination", "intent", "defect"],
-                     "cells": dict(sorted(coverage.items()))},
+        "coverage": {"axes": ["line", "coverage_determination", "intent", "defect"],
+                     "cells": dict(sorted(coverage.items())),
+                     **axes.report(),
+                     "required": cfg.require_coverage,
+                     "missing": axes.missing(cfg.require_coverage)},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
@@ -278,5 +437,6 @@ def _label_completeness(truth_lines: list[str]) -> dict[str, Any]:
         "needs_annotation": total - decided,
         "presence_codes": dict(sorted(codes.items())),
         "annotation_method": "synthetic",
-        "note": "Labels are assigned by the generator when each value is printed; none needs annotation.",
+        "note": ("Labels are assigned by the generator when each value is printed; none needs annotation. "
+                 "A pending_annotation field is one text noise made unreadable: it is left unscored on purpose."),
     }

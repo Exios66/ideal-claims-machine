@@ -11,7 +11,7 @@ from .rng import substream
 from .rules.engine import Decision, decide
 from .rules.rederive import rederive
 from .scenarios import defects
-from .templates import core as templates
+from .packet.plan import plan_claim_file
 from .schema.labels import DocumentLabel
 from .schema.world import Claim, Defect
 from .world.sampler import sample_claim
@@ -69,7 +69,7 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
     if not defect and decision.determination != "approved":
         raise AssertionError(f"{claim.claim_id}: clean claim was not approved: {decision.reasons}")
 
-    rendered = [templates.loss_notice(claim), templates.determination_letter(claim, decision)]
+    rendered = plan_claim_file(claim, decision, substream(cfg.seed, "packet", index))
     return GeneratedClaim(claim=claim, decision=decision, defect=defect,
                           documents=[label for _, label in rendered], layouts=[doc for doc, _ in rendered])
 

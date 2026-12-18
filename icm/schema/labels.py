@@ -19,6 +19,9 @@ class FieldLabel(BaseModel):
     #: Character spans ``[start, end)`` in ``doc_text`` where the value is printed.
     spans: list[tuple[int, int]] = Field(default_factory=list)
     as_printed: list[str] = Field(default_factory=list)
+    #: What each span printed before text noise (spec section 9), parallel to ``spans``; empty
+    #: when the text is clean and ``as_printed`` is already that.
+    canonical: list[str] = Field(default_factory=list)
 
 
 class DocumentLabel(BaseModel):

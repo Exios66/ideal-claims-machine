@@ -32,12 +32,12 @@ def T(text: str) -> Run:
 Runs = list[Run]
 
 
-def _runs(value: "str | Run | Runs") -> Runs:
+def _runs(value: "str | Run | list[str | Run]") -> Runs:
     if isinstance(value, str):
         return [Run(value)]
     if isinstance(value, Run):
         return [value]
-    return list(value)
+    return [Run(v) if isinstance(v, str) else v for v in value]
 
 
 @dataclass
@@ -95,6 +95,9 @@ class Doc:
     blocks: list[Block] = field(default_factory=list)
     #: Short human title for the PDF metadata and the gallery.
     title: str = ""
+    #: Who issued the document, when not the carrier (a police department, a provider, the
+    #: claimant): it picks the letterhead identity. Never printed by itself.
+    issuer: str = ""
 
     # Builder helpers, so templates read top to bottom like the page.
     def line(self, value: "str | Run | Runs" = "", role: str = "body") -> "Doc":

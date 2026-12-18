@@ -94,8 +94,12 @@ def test_core_fields_are_core_v4():
 # --- perfect answers under dojo's scorer -----------------------------------------------------
 
 
+#: Every line the generator builds, so the checks cover every claim form and attachment.
+ALL_LINES = {line: 1.0 for line in contract.SUBCLASS_BY_LINE}
+
+
 def _documents(n_claims: int = 150, seed: int = 5):
-    for gen in generate(GenConfig(n_claims=n_claims, seed=seed)):
+    for gen in generate(GenConfig(n_claims=n_claims, seed=seed, lob_weights=ALL_LINES)):
         subclass = contract.subclass_for(gen.claim.lob)
         for doc in gen.documents:
             yield gen, subclass, doc, {name: label.value for name, label in doc.fields.items()}
@@ -114,7 +118,7 @@ def test_ground_truth_scores_perfectly_under_dojo(profile):
         scored |= set(result.field_scores)
         subclasses.add(subclass)
     assert set(contract.CORE_FIELDS) | {"coverage_determination", "denial_reasons", "adjuster"} <= scored
-    assert {"auto", "property", "liability"} <= subclasses
+    assert set(contract.SUBCLASS_BY_LINE.values()) <= subclasses
 
 
 def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):
@@ -127,14 +131,44 @@ def test_ground_truth_scores_perfectly_on_the_core_v4_schema(profile):
         schema = lineages.effective_schema(contract.DOC_TYPE, subclass)
         result = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=doc.doc_text,
                                   schema=schema, subclass=subclass)
-        assert set(result.field_scores) == set(contract.CORE_FIELDS), (subclass, result.field_scores)
-        assert result.overall_score == 1.0, (doc.doc_kind, gen.claim.claim_id, result.field_scores)
+        # dojo scores the core fields the document values; a claim-level document values all seven
+        stated = {f for f in contract.CORE_FIELDS if truth[f] not in (None, [])}
+        assert set(result.field_scores) == stated, (subclass, doc.doc_kind, result.field_scores)
+        if doc.group_role in contract.CLAIM_LEVEL_ROLES:
+            assert stated == set(contract.CORE_FIELDS), (doc.doc_kind, gen.claim.claim_id)
+        # an attachment that states no core field (a receipt paid by a third party) has nothing to score
+        assert result.overall_score == (1.0 if stated else None), (doc.doc_kind, gen.claim.claim_id, result.field_scores)
+
+
+def test_claim_packages_score_perfectly_under_dojo(profile, tmp_path):
+    """A whole claim package, read at once, is scored like a document: its ground truth fed back
+    scores 1.0, and on the core v4 schema every core field is valued and scored."""
+    from mailroom_dojo.field_scoring import score_extraction
+
+    from icm.export.mailroom import decode_gt_fields
+
+    schemas = pytest.importorskip("mailroom_labels.extraction_schema", reason="mailroom-labels not installed")
+    lineages = schemas.load_lineages(SCHEMAS)
+    write_dataset(GenConfig(n_claims=60, seed=17, lob_weights=ALL_LINES), tmp_path)
+    text = {r["filename"]: r["doc_text"] for r in map(json.loads, (tmp_path / "bundles_default.jsonl").read_text().splitlines())}
+    rows = list(map(json.loads, (tmp_path / "bundles_ground_truth.jsonl").read_text().splitlines()))
+    assert {r["group_role"] for r in rows} == {"claim_submission", "claim_file"}
+    for row in rows:
+        truth, subclass = decode_gt_fields(row["gt_fields"]), row["expected_subclass"]
+        where = (row["filename"], subclass)
+        result = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=text[row["filename"]], subclass=subclass)
+        assert result.overall_score == 1.0, (where, result.field_scores)
+        assert result.audit_support["verified_precision"] == 1.0, where
+        core = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=text[row["filename"]],
+                                schema=lineages.effective_schema(contract.DOC_TYPE, subclass), subclass=subclass)
+        assert set(core.field_scores) == set(contract.CORE_FIELDS) and core.overall_score == 1.0, where
 
 
 # --- dojo's Hub importer reads our export ----------------------------------------------------
 
 
-def test_hub_export_imports_cleanly_into_dojo(tmp_path):
+@pytest.mark.parametrize("bundles", [False, True], ids=["documents", "claim_packages"])
+def test_hub_export_imports_cleanly_into_dojo(tmp_path, bundles):
     pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
     hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
     from mailroom_labels.profile import load_profile
@@ -143,8 +177,8 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path):
     from icm.export.hub import export_hub
 
     data, layout = tmp_path / "data", tmp_path / "hub-layout"
-    write_dataset(GenConfig(n_claims=60, seed=11), data)
-    export_hub(data, layout)
+    write_dataset(GenConfig(n_claims=60, seed=11, lob_weights=ALL_LINES), data)
+    export_hub(data, layout, bundles=bundles)
 
     listed = hub.parse_dataset_manifest((layout / "manifest.txt").read_text(encoding="utf-8"))
     assert set(listed) == set(hub.DEFAULT_SHARDS)
@@ -161,7 +195,8 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path):
     assert source["text_check"]["verified"] == source["rows"] and not source["text_unverified_documents"]
     assert source["presence_mapped"] == {}, "a pending_annotation label reached dojo"
 
-    truth = {r["document_id"]: r for r in map(json.loads, (data / "ground_truth.jsonl").read_text().splitlines())}
+    truth_file = "bundles_ground_truth.jsonl" if bundles else "ground_truth.jsonl"
+    truth = {r["document_id"]: r for r in map(json.loads, (data / truth_file).read_text().splitlines())}
     imported = {r.data["document_id"]: r.data for r in load_snapshot(tmp_path / "snapshot").rows()}
     assert imported.keys() == truth.keys()
     for doc_id, row in imported.items():
@@ -172,3 +207,64 @@ def test_hub_export_imports_cleanly_into_dojo(tmp_path):
         for field in contract.FIELD_TYPES:
             assert row["fields"][field]["presence"] == presence[field], (doc_id, field)
             assert row["fields"][field]["presence"] != "unlabeled", (doc_id, field)
+
+
+# --- text noise (spec section 9): graded sets score and import the same way -----------------
+
+
+@pytest.fixture(scope="module")
+def heavy(tmp_path_factory):
+    out = tmp_path_factory.mktemp("t4")
+    write_dataset(GenConfig(n_claims=60, seed=19, lob_weights=ALL_LINES, text_grade="T4"), out)
+    return out
+
+
+@pytest.mark.parametrize("prefix", ["", "bundles_"], ids=["documents", "claim_packages"])
+def test_degraded_text_still_scores_the_true_value_perfectly(profile, heavy, prefix):
+    """At T4 the truth fed back scores 1.0 and dojo's audit still finds every scored value in
+    the damaged text: degraded values are scored as their true value, unreadable ones not at all."""
+    from mailroom_dojo.field_scoring import score_extraction
+
+    from icm.export.mailroom import decode_gt_fields
+
+    text = {r["filename"]: r["doc_text"] for r in map(json.loads, (heavy / f"{prefix}default.jsonl").read_text().splitlines())}
+    unscored = 0
+    for row in map(json.loads, (heavy / f"{prefix}ground_truth.jsonl").read_text().splitlines()):
+        truth, presence = decode_gt_fields(row["gt_fields"]), json.loads(row["gt_fields"]["gt_presence"])
+        result = score_extraction(profile, contract.DOC_TYPE, truth, truth, doc_text=text[row["filename"]],
+                                  subclass=row["expected_subclass"])
+        assert result.overall_score == 1.0, (row["filename"], result.field_scores)
+        assert result.audit_support["verified_precision"] == 1.0, row["filename"]
+        lost = {f for f, code in presence.items() if code == "pending_annotation"}
+        assert not lost & set(result.field_scores), (row["filename"], lost)
+        unscored += len(lost)
+    assert unscored, "T4 should leave some field unscored"
+
+
+def test_unreadable_fields_import_as_unlabelled(tmp_path, heavy):
+    pytest.importorskip("pyarrow", reason="pyarrow not installed (the [hub] extra)")
+    hub = pytest.importorskip("mailroom_labels.importers.hub", reason="mailroom-labels not installed")
+    from mailroom_labels.profile import load_profile
+    from mailroom_labels.snapshot import load_snapshot
+
+    from icm.export.hub import export_hub
+
+    layout = tmp_path / "hub-layout"
+    export_hub(heavy, layout)
+    pins = {"0" * 40: {p.relative_to(layout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in layout.rglob("*") if p.is_file()}}
+    profile_path = CLIENT / "profile.yaml"
+    manifest = hub.build_hub(
+        tmp_path / "snapshot", dataset_dir=layout, default_dir=layout, profile=load_profile(profile_path),
+        profile_sha256=hashlib.sha256(profile_path.read_bytes()).hexdigest(),
+        repository=contract.SOURCE_CORPUS, revision="0" * 40, pins=pins,
+    )
+    source = manifest.source
+    assert source["unparseable_gt_fields"] == [] and source["text_check"]["verified"] == source["rows"]
+    assert set(source["presence_mapped"]) == {"pending_annotation->unlabeled"}
+    truth = {r["document_id"]: r for r in map(json.loads, (heavy / "ground_truth.jsonl").read_text().splitlines())}
+    for row in (r.data for r in load_snapshot(tmp_path / "snapshot").rows()):
+        presence = json.loads(truth[row["document_id"]]["gt_fields"]["gt_presence"])
+        for field in contract.FIELD_TYPES:
+            want = "unlabeled" if presence[field] == "pending_annotation" else presence[field]
+            assert row["fields"][field]["presence"] == want, (row["document_id"], field)

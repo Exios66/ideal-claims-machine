@@ -1,0 +1,17 @@
+# Phase 3 set: every line built so far, every determination and intent, claim files with
+# attachments. The run fails if a required value is empty (spec section 7). Health comes with
+# its standard forms (phase 6); claim_data_record is the CMS rows' intent and is never generated.
+dataset_name: ideal-claims-phase3
+seed: 20261207
+as_of_date: 2026-12-01
+n_claims: 600
+lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1}
+defect_rate: 0.6
+require_coverage:
+  line: [auto, property, liability, workers_comp, life, travel]
+  claim_type: [auto, property, liability, workers_comp, life, other]
+  coverage_determination: [approved, denied, partial, pending]
+  intent: [claim_filing, coverage_determination, loss_report, other]
+  group_role: [claim_form, cover_letter, police_report, medical_bill, repair_estimate,
+               contractor_estimate, receipts, adjuster_report, reservation_of_rights,
+               determination_letter]

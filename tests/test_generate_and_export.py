@@ -48,24 +48,26 @@ def test_dataset_conforms_to_the_mailroom_contract(cfg, tmp_path):
     manifest = write_dataset(cfg, tmp_path)
     assert audit(tmp_path) == []
     truth = rows(tmp_path, "ground_truth.jsonl")
-    assert len(truth) == 2 * cfg.n_claims == manifest["files"]["default.jsonl"]["rows"]
+    assert len(truth) == manifest["files"]["default.jsonl"]["rows"]
+    # every claim file holds at least its claim form and its determination letter
+    assert len(truth) >= 2 * cfg.n_claims
     seen = {"determination": set(), "intent": set(), "claim_type": set()}
     for row in truth:
         native = decode_gt_fields(row["gt_fields"])
         extraction = ClaimExtraction.model_validate(native)
         presence = json.loads(row["gt_fields"]["gt_presence"])
-        if row["group_role"] == "claim_form":
-            # a notice of loss states no determination, so it is labelled with none
-            assert extraction.coverage_determination is None
-            assert presence["coverage_determination"] == "schema_documented_absence"
-        else:
+        if row["group_role"] in ("determination_letter", "reservation_of_rights"):
             seen["determination"].add(extraction.coverage_determination)
+        else:
+            # only a letter determines coverage: forms, reports and attachments are labelled with none
+            assert extraction.coverage_determination is None, row["filename"]
+            assert presence["coverage_determination"] == "schema_documented_absence"
         seen["intent"].add(extraction.intent)
         seen["claim_type"].add(extraction.claim_type)
         assert set(presence) == set(contract.FIELD_TYPES)
     assert seen["determination"] == set(contract.DETERMINATIONS)
-    assert seen["intent"] == {"claim_filing", "coverage_determination"}
-    assert seen["claim_type"] == {"auto", "property", "liability"}
+    assert seen["intent"] == {"claim_filing", "coverage_determination", "loss_report", "other"}
+    assert seen["claim_type"] == {"auto", "property", "liability", "workers_comp", "life", "other"}
 
 
 def test_spans_point_at_the_printed_value(cfg, tmp_path):
@@ -146,22 +148,24 @@ def test_audit_flags_an_undecided_label(cfg, tmp_path):
     assert any("without a decided label" in f for f in audit(tmp_path))
 
 
-def _edit_first_truth_row(root: Path, edit) -> None:
+def _edit_first_truth_row(root: Path, edit, where=lambda row: True) -> None:
     path = root / "ground_truth.jsonl"
     lines = path.read_text().splitlines()
-    row = json.loads(lines[0])
+    at = next(i for i, line in enumerate(lines) if where(json.loads(line)))
+    row = json.loads(lines[at])
     edit(row)
-    lines[0] = json.dumps(row, ensure_ascii=False, sort_keys=True)
+    lines[at] = json.dumps(row, ensure_ascii=False, sort_keys=True)
     path.write_text("".join(line + "\n" for line in lines))
 
 
 def test_claim_level_documents_carry_the_core_v4_fields(cfg, tmp_path):
     write_dataset(cfg, tmp_path)
     rows = [json.loads(line) for line in (tmp_path / "ground_truth.jsonl").read_text().splitlines()]
-    assert {r["group_role"] for r in rows} <= set(contract.CLAIM_LEVEL_ROLES)
+    assert set(contract.CLAIM_LEVEL_ROLES) <= {r["group_role"] for r in rows}
     for row in rows:
-        presence = json.loads(row["gt_fields"]["gt_presence"])
-        assert all(presence[f] == "populated" for f in contract.CORE_FIELDS), row["filename"]
+        if row["group_role"] in contract.CLAIM_LEVEL_ROLES:
+            presence = json.loads(row["gt_fields"]["gt_presence"])
+            assert all(presence[f] == "populated" for f in contract.CORE_FIELDS), row["filename"]
 
     def drop_date_filed(row):
         presence = json.loads(row["gt_fields"]["gt_presence"])
@@ -169,7 +173,7 @@ def test_claim_level_documents_carry_the_core_v4_fields(cfg, tmp_path):
         row["gt_fields"]["gt_presence"] = json.dumps(presence, sort_keys=True)
         row["gt_fields"]["date_filed"] = ""
 
-    _edit_first_truth_row(tmp_path, drop_date_filed)
+    _edit_first_truth_row(tmp_path, drop_date_filed, where=lambda r: r["group_role"] in contract.CLAIM_LEVEL_ROLES)
     assert any("lacks core v4 fields: ['date_filed']" in f for f in audit(tmp_path))
 
 
@@ -370,3 +374,17 @@ def test_audit_reports_a_letter_with_no_claim_link(cfg, tmp_path):
 
     _edit_rows(tmp_path, "default.jsonl", corrupt)
     assert any(f.startswith(letter) and "has no claim to check against" in f for f in audit(tmp_path))
+
+
+def test_audit_reports_a_label_with_more_spans_than_printed_values(cfg, tmp_path):
+    """Spans and printed values pair one to one: a label that loses a printed value must not
+    have its unmatched span skipped by the pairing."""
+    write_dataset(cfg, tmp_path)
+    path = tmp_path / "extended.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    row = next(r for r in rows if any(label["spans"] for label in r["fields"].values()))
+    field = next(f for f, label in row["fields"].items() if label["spans"])
+    row["fields"][field]["as_printed"] = row["fields"][field]["as_printed"][:-1]
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    spans = len(row["fields"][field]["spans"])
+    assert f"{row['filename']}: {field} has {spans} spans for {spans - 1} printed values" in audit(tmp_path)

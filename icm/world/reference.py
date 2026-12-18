@@ -62,7 +62,35 @@ ATTACHMENT_LABELS = {
     "medical_bill": "Medical bill",
     "receipts": "Receipts",
     "demand_letter": "Demand letter",
+    "wage_statement": "Wage statement",
+    "death_certificate": "Certified death certificate",
+    "beneficiary_form": "Beneficiary designation",
+    "travel_itinerary": "Travel itinerary",
 }
+
+#: Line items a medical provider bills for; an itemised medical bill lists these.
+MEDICAL_ITEMS = frozenset({
+    "Emergency room treatment", "Follow-up medical care", "Medical treatment", "Physical therapy",
+    "Prescription medication", "Surgical repair", "Diagnostic imaging",
+})
+
+# Line-specific reference data (Layer B), all invented.
+VEHICLE_MAKES = (
+    ("Larkfield", ("Sedan LX", "Tourer", "Compact S")), ("Ostrander", ("Ridgeline 4x4", "Metro", "Wagon")),
+    ("Velloria", ("GT Coupe", "Crossover", "Hatch")), ("Brennick", ("Pickup HD", "Utility", "Van")),
+)
+REPAIR_SHOPS = ("Quarry Road Collision Center", "Fenwick Auto Body & Glass", "Two Rivers Paint and Body",
+                "Northside Collision Works", "Ridgeback Auto Repair")
+CONTRACTORS = ("Keystone Restoration Services", "Hearthline Builders LLC", "Graywell Roofing & Exteriors",
+               "Drymark Water Mitigation", "Copperleaf Construction Co.")
+MEDICAL_PROVIDERS = ("Riverside Commons Medical Center", "Lantern Hill Urgent Care", "Mercy Vale Orthopedic Group",
+                     "Westbrook Family Clinic", "Saint Anselm Regional Hospital")
+JOB_TITLES = ("Warehouse associate", "Line cook", "Delivery driver", "Machine operator", "Retail clerk",
+              "Maintenance technician", "Home health aide", "Carpenter")
+BODY_PARTS = ("lower back", "right shoulder", "left knee", "right wrist", "left hand", "neck")
+RELATIONSHIPS = ("spouse", "child", "sibling", "parent", "domestic partner")
+VENDORS = ("Blue Heron Travel Outfitters", "Gatewood Air", "Harborview Suites", "Meridian Rail Tours",
+           "Cobblestone Luggage Co.")
 
 
 @dataclass(frozen=True)
@@ -90,6 +118,10 @@ class Line:
     covered: tuple[Peril, ...]
     excluded: tuple[Peril, ...]
     non_covered_items: tuple[str, ...] = field(default=())
+    #: "person" or "business": who holds the policy.
+    insured_kind: str = "person"
+    #: The scored ``claim_type`` of a claim on this line (dojo's closed vocabulary).
+    claim_type: str = ""
 
     def peril(self, key: str) -> Peril:
         return next(p for p in (*self.covered, *self.excluded) if p.key == key)
@@ -127,6 +159,7 @@ AUTO = Line(
         ), (("Body repair labor", 1500, 4200), ("Suspension parts", 900, 3200))),
     ),
     non_covered_items=("Aftermarket stereo upgrade", "Custom wheel upgrade", "Pre-existing rust repair"),
+    claim_type="auto",
 )
 
 PROPERTY = Line(
@@ -160,6 +193,7 @@ PROPERTY = Line(
         ), (("Roof replacement", 7000, 18000), ("Ceiling repair", 700, 2600))),
     ),
     non_covered_items=("Landscaping upgrade", "Maintenance of unrelated plumbing", "Home office business equipment"),
+    claim_type="property",
 )
 
 LIABILITY = Line(
@@ -189,9 +223,96 @@ LIABILITY = Line(
         ), (("Medical treatment", 1400, 8000),), ("medical_bill",)),
     ),
     non_covered_items=("Punitive damages demanded", "Claimant's unrelated prior treatment"),
+    insured_kind="business", claim_type="liability",
 )
 
-LINES: dict[str, Line] = {line.key: line for line in (AUTO, PROPERTY, LIABILITY)}
+WORKERS_COMP = Line(
+    key="workers_comp", code="WC", title="Workers Compensation", coverage_code="WCEL",
+    coverage_name="Workers Compensation and Employers Liability",
+    limits=(100000, 250000, 500000), deductibles=(0, 500, 1000), notice_limit_days=30,
+    base_documents=("claim_form", "medical_bill", "wage_statement"), third_party=True,
+    covered=(
+        Peril("lifting_strain", "Lifting strain", (
+            "The employee strained their lower back lifting a loaded carton from a pallet during a scheduled shift.",
+            "While moving inventory to a high shelf, the employee felt a sharp pain in the shoulder and could not continue working.",
+        ), (("Medical treatment", 900, 6500), ("Physical therapy", 600, 4200), ("Temporary disability wage benefit", 800, 7200))),
+        Peril("fall_at_work", "Fall at work", (
+            "The employee slipped on a wet floor in the stock room and fell, injuring a knee.",
+            "The employee fell from a stepladder while replacing a light fixture and fractured a wrist.",
+        ), (("Emergency room treatment", 1500, 8500), ("Surgical repair", 4000, 18000), ("Temporary disability wage benefit", 900, 9000))),
+        Peril("equipment_laceration", "Laceration from equipment", (
+            "The employee cut a hand on an unguarded blade while clearing a jam in a cutting machine.",
+        ), (("Emergency room treatment", 900, 4800), ("Follow-up medical care", 300, 1800), ("Temporary disability wage benefit", 400, 3000))),
+    ),
+    excluded=(
+        Peril("intoxication", "Injury while intoxicated", (
+            "The employee was injured in a fall in the parking area after drinking alcohol during a lunch break, as confirmed by a test at the hospital.",
+        ), (("Emergency room treatment", 1200, 6000), ("Temporary disability wage benefit", 600, 4000))),
+        Peril("commuting", "Injury while commuting", (
+            "The employee was hurt in a traffic accident while driving from home to the workplace before the shift began.",
+        ), (("Medical treatment", 1500, 9000), ("Temporary disability wage benefit", 700, 5000))),
+    ),
+    non_covered_items=("Treatment unrelated to the work injury", "Elective cosmetic procedure"),
+    insured_kind="business", claim_type="workers_comp",
+)
+
+LIFE = Line(
+    key="life", code="LF", title="Group Term Life", coverage_code="GTL",
+    coverage_name="Group Term Life with Accidental Death and Funeral Benefits",
+    limits=(150000, 300000, 500000, 750000), deductibles=(0,), notice_limit_days=180,
+    base_documents=("claim_form", "death_certificate", "beneficiary_form"), third_party=True,
+    covered=(
+        Peril("natural_causes", "Natural causes", (
+            "The insured died at home of a heart attack. The death was attended by the family physician.",
+            "The insured died in hospital of complications of pneumonia after a short illness.",
+        ), (("Basic life benefit", 50000, 400000), ("Funeral expense benefit", 5000, 15000))),
+        Peril("accidental_death", "Accidental death", (
+            "The insured died of injuries sustained when struck by a vehicle while crossing a street.",
+            "The insured drowned in a boating accident on a lake while fishing.",
+        ), (("Basic life benefit", 50000, 300000), ("Accidental death benefit", 25000, 200000), ("Funeral expense benefit", 5000, 15000))),
+    ),
+    excluded=(
+        Peril("suicide_exclusion_period", "Suicide within the exclusion period", (
+            "The insured's death was ruled a suicide by the medical examiner, eleven months after the coverage began.",
+        ), (("Basic life benefit", 50000, 300000), ("Funeral expense benefit", 5000, 15000))),
+        Peril("hazardous_aviation", "Excluded aviation activity", (
+            "The insured died when the experimental aircraft the insured was piloting crashed during a test flight.",
+        ), (("Basic life benefit", 50000, 300000), ("Accidental death benefit", 25000, 150000))),
+    ),
+    non_covered_items=("Estate administration costs", "Outstanding medical bills of the insured"),
+    claim_type="life",
+)
+
+TRAVEL = Line(
+    key="travel", code="TR", title="Travel Protection", coverage_code="TRIP",
+    coverage_name="Trip Cancellation, Interruption and Baggage",
+    limits=(5000, 10000, 20000), deductibles=(0, 100, 250), notice_limit_days=90,
+    base_documents=("claim_form", "receipts", "travel_itinerary"), third_party=False,
+    covered=(
+        Peril("trip_cancellation_illness", "Trip cancellation for illness", (
+            "The insured was admitted to hospital with appendicitis two days before departure and could not travel.",
+            "The insured's child developed a high fever and was ordered not to travel by a physician the day before departure.",
+        ), (("Non-refundable airfare", 400, 2600), ("Prepaid hotel", 300, 2400), ("Tour deposit", 200, 1500))),
+        Peril("lost_baggage", "Lost baggage", (
+            "The airline lost the insured's checked suitcase on a connecting flight and did not recover it within 21 days.",
+        ), (("Lost luggage contents", 300, 2500), ("Replacement essentials", 60, 400))),
+        Peril("trip_interruption", "Trip interruption", (
+            "The insured cut the trip short and flew home after a family member was hospitalised.",
+        ), (("Return airfare", 300, 1800), ("Unused prepaid hotel nights", 200, 1600))),
+    ),
+    excluded=(
+        Peril("pre_existing_condition", "Pre-existing medical condition", (
+            "The insured cancelled the trip because of a back condition that had been treated in the months before the policy was bought.",
+        ), (("Non-refundable airfare", 400, 2600), ("Prepaid hotel", 300, 2400))),
+        Peril("change_of_plans", "Change of plans", (
+            "The insured decided not to travel because the weather forecast at the destination was poor.",
+        ), (("Non-refundable airfare", 400, 2600), ("Tour deposit", 200, 1500))),
+    ),
+    non_covered_items=("Travel insurance premium", "Currency exchange fees"),
+    claim_type="other",
+)
+
+LINES: dict[str, Line] = {line.key: line for line in (AUTO, PROPERTY, LIABILITY, WORKERS_COMP, LIFE, TRAVEL)}
 
 #: Reason codes, the determination each leads to, and the sentence a letter prints.
 REASONS: dict[str, tuple[str, str]] = {
