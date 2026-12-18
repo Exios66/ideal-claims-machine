@@ -6,7 +6,9 @@
 #                   about a fifth of letters, demands, memos and notes written by hand
 #   other           about 120 / 160 / 155 documents for the other bin, invoices the largest share,
 #                   plus about 40-60 must-not-be-other hard positives per set and every boundary pair
-#   claim files     with file defects (conflicting, stray, duplicate attachments) for the DFE
+#   claim files     with file defects (conflicting, stray, duplicate attachments) and unrelated mail
+#                   in the envelope (foreign documents) for the DFE
+#   panning seeds   other documents inside correspondence threads (the vendor's invoice in a dispute)
 #
 # The floors are checked by scripts/check.sh:
 #   icm coverage OUT --floor correspondence/dev=30 --floor correspondence/calibration=40 \
@@ -17,9 +19,11 @@ as_of_date: 2026-12-01
 n_claims: 300
 lob_weights: {auto: 1, property: 1, liability: 1, workers_comp: 1, life: 1, travel: 1}
 file_defect_rate: 0.3
+foreign_document_rate: 0.15   # unrelated mail in a claim's envelope
 correspondence_mail:
   n_matters: 1100
   handwritten_rate: 0.2
+  panning_seed_rate: 0.15     # an other document inside the thread
 other_mail:
   n_matters: 600
   hard_positive_rate: 0.27

@@ -70,6 +70,10 @@ class CorrespondenceMailConfig(BaseModel):
     #: Share of letters, demands, memos and notes (``other``) written by hand
     #: (``icm.mail.handwritten``). The hand shows in the PDF and page images.
     handwritten_rate: float = Field(default=0.2, ge=0.0, le=1.0)
+    #: Chance a thread also carries one document of class ``other`` (a panning seed: the vendor's
+    #: invoice in a dispute, a newsletter in a kickoff) that routing must leave in the ``other``
+    #: bin however correspondence-like its neighbours are.
+    panning_seed_rate: float = Field(default=0.0, ge=0.0, le=1.0)
 
     @field_validator("scenario_weights")
     @classmethod
@@ -120,6 +124,9 @@ class GenConfig(BaseModel):
     fill_noise_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     #: Chance a claim file arrives with a file defect: a conflicting, stray or duplicate attachment.
     file_defect_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    #: Chance a claim file's envelope also holds one unrelated piece of mail (``icm.mail.foreign``):
+    #: a document of class ``other`` the DFE must flag ``foreign_document`` and detach to the bin.
+    foreign_document_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     #: Image grade of the page images (spec section 9): "Q1" born-digital; "Q2" office scan,
     #: "Q3" mailroom scan, "Q4" fax, "Q5" phone photo. Q2-Q5 ship degraded page images and make
     #: ``doc_text`` what OCR (the tesseract binary) reads from them; they need renditions

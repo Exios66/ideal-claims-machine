@@ -110,7 +110,7 @@ def stream_sizes(cfg: "GenConfig") -> dict[str, int]:
 def set_of_stream(cfg: "GenConfig", stream: str, index: int) -> str | None:
     """The set of matter ``index`` of ``stream``. Each stream is split on its own, by the same
     weights and exactly, so every set holds its share of every stream."""
-    if stream == "claims":
+    if stream in ("claims", "foreign"):  # a foreign document is in its claim file's set
         return set_of(cfg, index)
     if cfg.splits is None:
         return None

@@ -20,7 +20,7 @@ and scan grades:
 |---|---|
 | Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
 | The mailroom's 17-field claim schema, checked against mailroom-dojo | Checkbox marks; a calibration against real scanned mail (phase 4 extras) |
-| Claim worlds for auto, property, liability, workers' comp, life and travel | Streams with unrelated mail interleaved; panning seeds in the core streams (phase 5, next) |
+| Claim worlds for auto, property, liability, workers' comp, life and travel | |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
 | Claim files: claim form, 20 attachment kinds, adjuster's report, letters | |
@@ -32,6 +32,7 @@ and scan grades:
 | The `other` bin: invoices, junk mail, hard positives, boundary pairs, triage, and the primer | |
 | Correspondence: all nine subclasses as threads, typed and handwritten | |
 | The balance set: correspondence 30 / 40 / 40 per subclass, the other bin, defective claim files | |
+| Foreign mail in claim envelopes and panning seeds in correspondence threads | |
 | Export in the mailroom row format and the Hub layout, plus an audit | |
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 | Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
@@ -216,6 +217,13 @@ two documents of a package disagree with no majority, the field is ambiguous (un
 defect is registered in `file_defects.jsonl` and on the documents it touched
 (`extended.jsonl`, `file_defect`).
 
+**Foreign documents.** With `foreign_document_rate`, a claim file's envelope also holds one piece
+of unrelated mail (a marketing mailer, a newsletter, another vendor's invoice, a shipping notice)
+among the attachments. It is labelled as what it is, a document of class `other` with its own
+fields and triage, in a matter of its own (`ICM-FOREIGN-...`) and the claim file's set. The claim's
+package lists it under `foreign`: flag `foreign_document`, disposition `detach`, `route_to: other`,
+and `after_position`, the claim-file document it follows. The claim and its bundles never change.
+
 ## Attachment triage (the Digital Forensics Expert)
 
 A claim file carries far more than a claim form: police and fire reports, estimates, bills,
@@ -313,6 +321,13 @@ held-out matters. Every organization, firm and person is invented, and mail doma
 `.example` names. `configs/correspondence.yaml` is an example; `icm generate --correspondence N`
 overrides the count.
 
+**Panning seeds.** With `correspondence_mail.panning_seed_rate`, a thread also carries one document
+of class `other` after its first document: the vendor's invoice or statement in a dispute, a
+newsletter in a kickoff, a personal note beside the thank-you notes. Routing must leave it in the
+`other` bin however correspondence-like its neighbours are (calibration group `panning_seed`, with
+its kind's triage in `other_bin.jsonl`). The thread's own documents are unchanged.
+`configs/foreign-panning.yaml` renders a small set with foreign documents and panning seeds.
+
 ### Handwritten correspondence
 
 A share of the letters, demands, memos and notes (`other`) in a thread is written by hand
@@ -368,7 +383,8 @@ correspondence=0.9`, the most specific key winning). `configs/splits.yaml` is an
 |---|---|
 | Correspondence | every subclass at least 30 / 40 / 40 documents, about a fifth handwritten; `urgency`'s top value 0.50 (corpus 0.884), `demand_amount` valued on 0.23 (corpus 0) |
 | The other bin | about 120 / 160 / 155 `other` documents, invoices first; 40–60 must-not-be-other and 20–40 boundary pairs per set |
-| Claim files | 300, about 3 in 10 with file defects for the DFE |
+| Claim files | 300, about 3 in 10 with file defects and 15 in 100 with foreign mail in the envelope, for the DFE |
+| Panning seeds | an `other` document in about 15 in 100 correspondence threads (37 / 59 / 70) |
 
 `scripts/check.sh` checks its floors with `icm coverage`. Synthetic documents add to the corpus;
 they never replace real ones.

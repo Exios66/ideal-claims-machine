@@ -74,6 +74,11 @@ icm coverage "$out/balance-a" --floor correspondence/dev=30 --floor corresponden
     --floor correspondence/heldout=40 --floor other=1 --max-dominant correspondence=0.9 >/dev/null
 icm export-hub "$out/balance-a" --out "$out/balance-hub" >/dev/null
 
+echo "== foreign documents in claim envelopes and panning seeds in threads, rendered: deterministic, conform"
+twice foreign --config configs/foreign-panning.yaml
+icm export-hub "$out/foreign-a" --out "$out/foreign-hub" >/dev/null
+icm gallery "$out/foreign-a" --out "$out/foreign-gallery" >/dev/null
+
 echo "== rendered samples: deterministic, conform, gallery builds"
 twice samples --config configs/samples.yaml
 icm gallery "$out/samples-a" --out "$out/gallery" --pdfs >/dev/null

@@ -552,4 +552,43 @@ def generate_correspondence(cfg) -> Iterator[MailMatter]:
             if plan is not None:
                 expect |= {"hand": plan["hand"]["font"], "paper": plan["paper"]}
             docs.append(MailDocument(layout, label, CORRESPONDENCE.key, subclass, expect, plan))
+        seed = _panning_seed(cfg, index, scenario, heldout, mid, docs)
+        if seed is not None:
+            at, doc = seed
+            docs.insert(at, doc)
         yield MailMatter("correspondence", index, mid, t.start, docs)
+
+
+#: The ``other`` kinds a thread's scenario draws as its panning seed: the paper that travels with
+#: such a thread and looks like part of it (the vendor's invoice in a dispute).
+PANNING_KINDS = {
+    "vendor_dispute": ("invoice", "account_statement", "purchase_order"),
+    "kickoff": ("newsletter", "shipping_notice"),
+    "policy_change": ("newsletter",),
+    "launch": ("marketing", "newsletter"),
+    "courtesy": ("personal",),
+}
+PANNING_DEFAULT = ("invoice", "receipt", "marketing", "spam")
+
+
+def _panning_seed(cfg, index: int, scenario: str, heldout: bool, mid: str,
+                  docs: list[MailDocument]) -> tuple[int, MailDocument] | None:
+    """Maybe one document of class ``other`` placed in the thread after its first document: a
+    panning seed. Routing must leave it in the ``other`` bin however correspondence-like its
+    neighbours are; the DFE archives or discards it with the triage of its kind. Drawn from a
+    stream of its own, after the thread is written, so the thread's own documents never change."""
+    from . import other
+
+    rate = cfg.correspondence_mail.panning_seed_rate
+    if not rate:
+        return None
+    rng = substream(cfg.seed, "correspondence-seed", index)
+    if rng.random() >= rate:
+        return None
+    kind = rng.choice(PANNING_KINDS.get(scenario, PANNING_DEFAULT))
+    at = rng.randint(1, len(docs))
+    received = date.fromisoformat(docs[at - 1].label.fields["communication_date"].value) + timedelta(
+        days=rng.randint(0, 6))
+    doc = other.document(kind, substream(cfg.seed, "correspondence-seed-doc", index, kind), received, heldout, mid, {
+        "calibration_group": "panning_seed", "seeded_in": "correspondence", "scenario": scenario})
+    return at, doc

@@ -96,10 +96,17 @@ standalone invoice is `other`. Invoices are not a core class.
   no one accountable for `other`'s scores; backup triage with DFE ownership keeps the idle
   capacity without that cost.
 
-## Not yet generated
+## What the generator writes for the two hardest duties
 
-- `foreign_document` (an attachment interleaved with unrelated mail) is in the flag vocabulary but
-  no claim file is generated with one.
-- Panning seeds (`other` kinds placed in the core-class streams as misroutes for the DFE to
-  catch) are specified but not generated; the catch rate is scored today only on the `other`
-  stream's hard positives.
+- **Foreign documents** (`foreign_document_rate`, `icm/mail/foreign.py`): unrelated mail (a
+  marketing mailer, a newsletter, another vendor's invoice) in a claim file's envelope, among the
+  attachments. It is labelled as a document of class `other` in a matter of its own and in the
+  claim file's set; the claim's `packages.jsonl` row lists it under `foreign` with flag
+  `foreign_document`, disposition `detach` and `route_to: other`, and `after_position` gives its
+  place in the envelope. The claim's own documents and bundles never change.
+- **Panning seeds** (`correspondence_mail.panning_seed_rate`): one `other` document inside a
+  correspondence thread (the vendor's invoice in a dispute, a newsletter in a kickoff, a personal
+  note beside the thank-you notes), calibration group `panning_seed`. Routing must leave it in
+  the bin however correspondence-like its neighbours are; it carries its kind's triage in
+  `other_bin.jsonl`. With the `other` stream's must-not-be-other hard positives, the catch rate
+  is scored both ways: misroutes recovered, and `other` documents rightly left in `other`.

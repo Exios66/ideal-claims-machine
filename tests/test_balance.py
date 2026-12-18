@@ -56,6 +56,11 @@ def test_the_other_bin_and_its_hard_positives_are_in_every_set(balance):
     for s in ("dev", "calibration", "heldout"):
         assert groups[("must_be_other", s)] >= 90 and groups[("must_not_be_other", s)] >= 30, (s, groups)
         assert groups[("boundary_pair", s)] >= 15
+    # the DFE's foreign documents and the panning seeds, in every set
+    others = Counter((json.loads(line)["calibration_group"], json.loads(line)["set"])
+                     for line in (balance / "other_bin.jsonl").read_text().splitlines())
+    for s in ("dev", "calibration", "heldout"):
+        assert others[("foreign_document", s)] >= 10 and others[("panning_seed", s)] >= 30, (s, others)
 
 
 def test_floors_and_ceilings_per_class_and_set():
