@@ -222,6 +222,9 @@ def rows_for(cfg: GenConfig, gen: GeneratedClaim,
             "defect": gen.defect.kind if gen.defect else "",
             "fields": {n: l.model_dump(mode="json") for n, l in doc.fields.items()},
         }
+        layout = gen.layouts[position - 1] if gen.layouts else None
+        if layout is not None and layout.entities:
+            extended["attachment_entities"] = layout.entities
         if written and written.get("fields"):
             extended["content_noise"] = written
         if record is not None and cfg.image_grade != "Q1":
