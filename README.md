@@ -19,7 +19,7 @@ and scan grades:
 | Built | Not yet built |
 |---|---|
 | Seeded, reproducible generation and a CLI | Health lines and their standard forms (phase 6) |
-| The mailroom's 17-field claim schema, checked against mailroom-dojo | Content and fill noise: misstated and ambiguous values, handwriting, stamps (phase 4) |
+| The mailroom's 17-field claim schema, checked against mailroom-dojo | Fill noise: handwriting, checkbox marks, stamps, folds (phase 4) |
 | Claim worlds for auto, property, liability, workers' comp, life and travel | The full attachment library and cross-document defects (phase 5) |
 | Rule engine with reason codes, checked by an independent re-derivation | The Hugging Face release and the mailroom-dojo module |
 | 11 registered defect kinds, each producing a known outcome | |
@@ -29,6 +29,7 @@ and scan grades:
 | Export in the mailroom row format and the Hub layout, plus an audit | |
 | Text grades T1–T4 with labels that follow the damage, paired on the same claims | |
 | Scan grades Q2–Q5: degraded page images and the text OCR reads from them | |
+| Content noise: claimant slips, reformatted, ambiguous and unknown values | |
 
 ## Quick start
 
@@ -161,6 +162,24 @@ column is found where it is. A page OCR cannot read at all routes its document t
 `empty_document`. OCR reads a twin of each page with the marking band blanked, degraded with the
 same draws, so the band never becomes text.
 
+## Content noise
+
+`content_noise_rate` is the chance that each field a claimant writes (on the cover letter or
+claim form: claim and policy numbers, insured, dates, amount) is written wrongly or unclearly.
+It is applied to the layout before rendering, so the text and the PDF print the same thing, and
+it combines with any text or scan grade. The claim itself never changes.
+
+| Kind | On the page | Label |
+|---|---|---|
+| `reformat` | `10/29/2026`, `October 29, 2026`, `USD 4,072.38` | the true value, status `degraded` |
+| `misstate` | a typo, transposed digits, a wrong year | what the page says, status `misstated` |
+| `ambiguous` | two readings, e.g. `TC-00123775 / TC-00123757` | unscored (`pending_annotation`) |
+| `unknown` | the policy number as "See card" | absent |
+
+The sidecar keeps each change with the true value (`extended.jsonl`, `content_noise`). A lost
+core field (ambiguous or unknown) routes the document to review. A package states what most of
+its documents say; documents that disagree evenly make the field ambiguous.
+
 ## Config
 
 ```yaml
@@ -174,6 +193,7 @@ defect_weights: {}        # e.g. {late_notice: 3, over_limit: 1}; empty = all ki
 renditions: [text]        # add pdf and png for rendered documents
 text_grade: T0            # T1-T4 degrade the text (text rendition only)
 image_grade: Q1           # Q2-Q5 scan the pages and OCR them (renditions text, pdf, png)
+content_noise_rate: 0.0   # chance a claimant-written field is reformatted, misstated, ambiguous or unknown
 require_coverage: {}      # e.g. {intent: [loss_report], line: [life]}; the run fails if one is missing
 ```
 

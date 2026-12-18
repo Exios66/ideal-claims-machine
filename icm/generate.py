@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterator
 
 from .config import GenConfig
@@ -25,6 +25,8 @@ class GeneratedClaim:
     documents: list[DocumentLabel]
     #: The layout each document was rendered from, in the same order as ``documents``.
     layouts: list[Doc]
+    #: Content noise written into each document (``icm.noise.content``), in the same order.
+    content: list[dict] = field(default_factory=list)
 
 
 MAX_REDRAWS = 50
@@ -70,8 +72,19 @@ def generate_claim(cfg: GenConfig, index: int) -> GeneratedClaim:
         raise AssertionError(f"{claim.claim_id}: clean claim was not approved: {decision.reasons}")
 
     rendered = plan_claim_file(claim, decision, substream(cfg.seed, "packet", index))
-    return GeneratedClaim(claim=claim, decision=decision, defect=defect,
-                          documents=[label for _, label in rendered], layouts=[doc for doc, _ in rendered])
+    documents, content = [], []
+    for position, (doc, label) in enumerate(rendered):
+        if cfg.content_noise_rate:
+            from .noise import content as content_noise
+
+            label, record = content_noise.apply(doc, label, substream(cfg.seed, "content-noise", index, position),
+                                                cfg.content_noise_rate)
+        else:
+            record = {"fields": {}, "review_expected": False, "review_reason": ""}
+        documents.append(label)
+        content.append(record)
+    return GeneratedClaim(claim=claim, decision=decision, defect=defect, documents=documents,
+                          layouts=[doc for doc, _ in rendered], content=content)
 
 
 def generate(cfg: GenConfig) -> Iterator[GeneratedClaim]:
